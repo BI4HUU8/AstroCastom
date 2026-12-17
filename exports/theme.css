@@ -1,0 +1,8 @@
+:root {
+  --color-bg: light-dark(#d3d2d4, #0c0b0a);
+  --color-text-secondary: light-dark(#2a2928, #ccc6be);
+  --color-muted: light-dark(#555453, #a09b94);
+  --color-accent: light-dark(#c86d05, #fbbf24);
+  --font-weight-heading: 400;
+  --font-weight-display: 400;
+}

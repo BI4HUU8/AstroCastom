@@ -3,10 +3,13 @@
  * Стратегія «спершу мережа»: під час розробки завжди свіжі файли,
  * без мережі — останні збережені копії.
  */
-const VERSION = 'astro-native-v1';
+const VERSION = 'astro-native-v2';
 const SHELL = [
   './',
   './index.html',
+  './admin.html',
+  './base.json',
+  './components.json',
   './astro/runtime.js',
   './astro/compiler.js',
   './astro.config.js',
@@ -47,7 +50,7 @@ async function networkFirst(request, cacheKey = request) {
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   const url = new URL(request.url);
-  if (request.method !== 'GET' || url.origin !== location.origin || url.pathname.includes('/__astro/')) return;
+  if (request.method !== 'GET' || url.origin !== location.origin || url.pathname.includes('/__astro/') || url.pathname.includes('/__admin/')) return;
 
   // Будь-яка навігація без розширення файлу → оболонка застосунку (працює на будь-якому статичному хостингу)
   if (request.mode === 'navigate' && !/\.[a-z0-9]{1,8}$/i.test(url.pathname)) {

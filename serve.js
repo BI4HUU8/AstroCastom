@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
- * Dev-сервер без залежностей: статика + SPA-фолбек + живе оновлення (SSE).
- *   node serve.js            → http://localhost:4321
+ * Dev-сервер без залежностей: статика + SPA-фолбек + живе оновлення (SSE)
+ * і API адмінки (admin.html) для запису base.json, components.json, exports/ і media/.
+ *   node serve.js            → http://localhost:4321   (адмінка: /admin.html)
  *   PORT=8080 node serve.js
  */
 import http from 'node:http';
@@ -35,6 +36,115 @@ const MIME = {
   '.woff': 'font/woff',
 };
 
+/* ---------- API адмінки ---------- */
+const ADMIN_API = '/__admin/';
+const SAVE_FILES = new Set(['base.json', 'components.json']);
+const EXPORTS = path.join(ROOT, 'exports');
+const MEDIA = path.join(ROOT, 'media');
+const EXPORT_EXT = new Set(['.css', '.html', '.json', '.js', '.txt', '.md', '.svg', '.xml']);
+const MEDIA_EXT = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.avif', '.svg']);
+const KEEP_IN_EXPORTS = new Set(['README.md', '.gitkeep']);
+const MAX_BODY = 64 * 1024 * 1024;
+
+function safeJoin(base, rel, exts) {
+  const parts = rel.replace(/\\/g, '/').split('/').filter(Boolean);
+  if (!parts.length || parts.some((p) => p === '.' || p === '..' || p.startsWith('.'))) throw new Error('недопустимий шлях');
+  const target = path.join(base, ...parts);
+  if (!target.startsWith(base + path.sep)) throw new Error('недопустимий шлях');
+  if (!exts.has(path.extname(target).toLowerCase())) throw new Error(`тип файлу ${path.extname(target) || '(без розширення)'} не дозволено`);
+  return target;
+}
+
+function listExports() {
+  const out = [];
+  const walk = (dir) => {
+    for (const e of fs.existsSync(dir) ? fs.readdirSync(dir, { withFileTypes: true }) : []) {
+      if (e.name.startsWith('.') || KEEP_IN_EXPORTS.has(e.name)) continue;
+      const abs = path.join(dir, e.name);
+      if (e.isDirectory()) walk(abs);
+      else {
+        const st = fs.statSync(abs);
+        out.push({ path: path.relative(EXPORTS, abs).split(path.sep).join('/'), size: st.size, mtime: Math.round(st.mtimeMs) });
+      }
+    }
+  };
+  walk(EXPORTS);
+  return out.sort((a, b) => a.path.localeCompare(b.path));
+}
+
+/** Писати на диск можна лише з цього ж комп'ютера і з цього ж сайту (без CSRF). */
+function mayWrite(req) {
+  const ip = (req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+  const local = ip === '127.0.0.1' || ip === '::1' || ip.startsWith('127.');
+  const origin = req.headers.origin;
+  let same = true;
+  if (origin) {
+    try { same = new URL(origin).host === req.headers.host; } catch { same = false; }
+  }
+  return (local || process.env.ADMIN_WRITE === '1') && same;
+}
+
+const json = (res, status, data) => {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache' });
+  res.end(JSON.stringify(data));
+};
+
+function adminApi(req, res, url) {
+  const route = decodeURIComponent(url.pathname).slice(ADMIN_API.length);
+  if (req.method === 'GET' && route === 'status') return json(res, 200, { ok: true, server: 'serve.js', write: mayWrite(req), exports: listExports() });
+  if (!mayWrite(req)) return json(res, 403, { error: 'запис дозволено лише з localhost' });
+
+  if (req.method === 'DELETE' && route.replace(/\/$/, '') === 'export') {
+    let removed = 0;
+    for (const name of fs.existsSync(EXPORTS) ? fs.readdirSync(EXPORTS) : []) {
+      if (KEEP_IN_EXPORTS.has(name)) continue;
+      fs.rmSync(path.join(EXPORTS, name), { recursive: true, force: true });
+      removed++;
+    }
+    return json(res, 200, { ok: true, removed });
+  }
+  if (req.method !== 'PUT') return json(res, 405, { error: 'метод не підтримується' });
+
+  const slash = route.indexOf('/');
+  const kind = slash < 0 ? route : route.slice(0, slash);
+  const rel = slash < 0 ? '' : route.slice(slash + 1);
+  let target;
+  try {
+    if (kind === 'save' && SAVE_FILES.has(rel)) target = path.join(ROOT, rel);
+    else if (kind === 'export') target = safeJoin(EXPORTS, rel, EXPORT_EXT);
+    else if (kind === 'media') target = safeJoin(MEDIA, rel, MEDIA_EXT);
+    else return json(res, 404, { error: 'невідомий запит' });
+  } catch (e) {
+    return json(res, 400, { error: e.message });
+  }
+
+  const chunks = [];
+  let size = 0;
+  req.on('data', (c) => {
+    size += c.length;
+    if (size > MAX_BODY) { json(res, 413, { error: 'файл завеликий' }); req.destroy(); }
+    else chunks.push(c);
+  });
+  req.on('end', () => {
+    if (size > MAX_BODY) return;
+    const body = Buffer.concat(chunks);
+    if (kind === 'save') {
+      try { JSON.parse(body.toString('utf8')); } catch { return json(res, 400, { error: 'це не JSON' }); }
+    }
+    if (kind === 'media') { // не перезаписуємо медіа: m.png → m-2.png
+      const ext = path.extname(target), stem = target.slice(0, -ext.length);
+      for (let i = 2; fs.existsSync(target); i++) target = `${stem}-${i}${ext}`;
+    }
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    const tmp = target + '.tmp';
+    fs.writeFileSync(tmp, body);
+    fs.renameSync(tmp, target);
+    const relOut = path.relative(ROOT, target).split(path.sep).join('/');
+    console.log(`  ✎ ${relOut}  (${body.length} B)`);
+    json(res, 200, { ok: true, path: relOut, size: body.length });
+  });
+}
+
 const clients = new Set();
 
 function send(res, file, status = 200) {
@@ -47,6 +157,8 @@ function send(res, file, status = 200) {
 
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
+
+  if (url.pathname.startsWith(ADMIN_API)) return adminApi(req, res, url);
 
   if (url.pathname === '/__astro/events') {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
