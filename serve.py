@@ -26,7 +26,8 @@ ADMIN_API = "/__admin/"
 SAVE_FILES = {"base.json", "components.json"}
 EXPORTS = ROOT / "exports"
 MEDIA = ROOT / "media"
-EXPORT_EXT = {".css", ".html", ".json", ".js", ".txt", ".md", ".svg", ".xml"}
+EXPORT_EXT = {".css", ".html", ".json", ".js", ".txt", ".md", ".svg", ".xml",
+              ".png", ".jpg", ".jpeg", ".webp", ".gif", ".avif", ".ico", ".woff", ".woff2"}  # картинки — копія media/ для сайту
 MEDIA_EXT = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".avif", ".svg"}
 KEEP_IN_EXPORTS = {"README.md", ".gitkeep"}
 MAX_BODY = 64 * 1024 * 1024

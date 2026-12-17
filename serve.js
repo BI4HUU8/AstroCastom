@@ -41,7 +41,8 @@ const ADMIN_API = '/__admin/';
 const SAVE_FILES = new Set(['base.json', 'components.json']);
 const EXPORTS = path.join(ROOT, 'exports');
 const MEDIA = path.join(ROOT, 'media');
-const EXPORT_EXT = new Set(['.css', '.html', '.json', '.js', '.txt', '.md', '.svg', '.xml']);
+const EXPORT_EXT = new Set(['.css', '.html', '.json', '.js', '.txt', '.md', '.svg', '.xml',
+  '.png', '.jpg', '.jpeg', '.webp', '.gif', '.avif', '.ico', '.woff', '.woff2']); // картинки — копія media/ для сайту
 const MEDIA_EXT = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.avif', '.svg']);
 const KEEP_IN_EXPORTS = new Set(['README.md', '.gitkeep']);
 const MAX_BODY = 64 * 1024 * 1024;

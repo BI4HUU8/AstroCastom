@@ -51,6 +51,8 @@ self.addEventListener('fetch', (event) => {
   const { request } = event;
   const url = new URL(request.url);
   if (request.method !== 'GET' || url.origin !== location.origin || url.pathname.includes('/__astro/') || url.pathname.includes('/__admin/')) return;
+  // exports/ — окремий згенерований статичний сайт: без SPA-фолбеку й кешу оболонки
+  if (url.pathname.startsWith(new URL('./exports/', self.registration.scope).pathname)) return;
 
   // Будь-яка навігація без розширення файлу → оболонка застосунку (працює на будь-якому статичному хостингу)
   if (request.mode === 'navigate' && !/\.[a-z0-9]{1,8}$/i.test(url.pathname)) {

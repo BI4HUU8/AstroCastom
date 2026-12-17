@@ -696,3 +696,27 @@ a.pill--raised:hover { box-shadow: var(--shadow-card-hover); } }
 @layer legacy { 
 .page-header { padding-block-start: clamp(56px, 7vw, 104px); }
 .page-header__title { max-width: 20ch; font-size: var(--font-size-h2); line-height: var(--leading-snug); } }
+
+@layer chrome {
+  .nav__cart svg, .nav__menu-btn svg { width: 20px; height: 20px; }
+  .nav__logo { display: flex; align-items: center; }
+  .product-detail .split { --align: start; margin-block-start: 20px; }
+  .product-back { font-size: var(--fs-sm, 14px); }
+  .product-info { gap: 16px; }
+  .product-price { font-size: 1.35em; }
+  .product-thumbs { --cols: 5; --cols-md: 5; --cols-sm: 4; --gap: 10px; }
+  .product-thumbs button { padding: 0; border: 0; cursor: pointer; width: 100%; }
+  .html-block { display: block; width: 100%; min-height: 80px; border: 0; }
+  .site-404 { text-align: center; }
+  .site-404 .row { justify-content: center; }
+}
+
+/* Тема сайту */
+:root {
+  --color-bg: light-dark(#d3d2d4, #0c0b0a);
+  --color-text-secondary: light-dark(#2a2928, #ccc6be);
+  --color-muted: light-dark(#555453, #a09b94);
+  --color-accent: light-dark(#c86d05, #fbbf24);
+  --font-weight-heading: 400;
+  --font-weight-display: 400;
+}
