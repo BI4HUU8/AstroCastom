@@ -13,7 +13,6 @@
    "titleSeparator": "—"
   },
   "orderApiUrl": "https://crm-public.be4huu.workers.dev/api/public/order",
-  "version": "EmDash v1.8.0",
   "crmUrl": "https://crm-public.be4huu.workers.dev"
  },
  "collections": [
@@ -78,7 +77,7 @@
       ],
       "retiredTypes": [],
       "minItems": 0,
-      "maxItems": 40
+      "maxItems": 20
      }
     }
    ]
@@ -219,7 +218,8 @@
    "urlPattern": "/shop/category/{slug}",
    "supports": [
     "drafts",
-    "preview"
+    "preview",
+    "seo"
    ],
    "fields": [
     {
@@ -1938,7 +1938,7 @@
     },
     {
      "slug": "show_powered_by",
-     "label": "Показувати «Працює на EmDash»",
+     "label": "Показувати «Працює на AstroCastom»",
      "type": "boolean",
      "defaultValue": true
     },
@@ -3341,7 +3341,7 @@
    "title": "Nissan X-Trail T32 ROGUE РОГ Хтрейл Передній бампер комплектний дорест",
    "status": "published",
    "sku": "",
-   "price": 500.0,
+   "price": 500,
    "compareAt": null,
    "currency": "UAH",
    "description": "В наявності передній бампер у зборі на Nissan X-Trail T32 / Nissan Rogue (Нісан Ікс Трейл Т32, Нісан Рог).\n\nБампер у гарному стані. Колір K23. Без пошкоджень.\n\nДодаткові фото або відео надішлю у Viber.\n\nВідправляю Новою Поштою. Або самовивіз, м. Черкаси.\n\nТакож є багато інших запчастин на Nissan X-Trail T32 / Nissan Rogue.\n\nТелефонуйте.",
@@ -3355,7 +3355,8 @@
    "crmId": "",
    "updated": "2026-12-16T20:05:19.230Z",
    "published": "2026-12-02T14:28:41.868Z",
-   "deleted": null
+   "deleted": null,
+   "category": "01M8P54M34WPCR6Z5FSZ0RXDTH"
   },
   {
    "id": "01M8VJATPCR726D7DHN8W6KCYN",
@@ -3363,7 +3364,7 @@
    "title": "Lexus RX 300/330/350/400H Лексус Стійки Амортизатори Пружини Комплект",
    "status": "published",
    "sku": "",
-   "price": 400.0,
+   "price": 400,
    "compareAt": null,
    "currency": "USD",
    "description": "400 $ / за 1 шт.\n\nВ продажі є комплект амортизаторів для лексус РХ 300/330/350/400H. Стан хороший, не течуть, пружини цілі. \n\nЧудовий варіант на заміну з пневми на звичайні стойки пружини. Продаються тільки комплектом 4 шт.\n\nВідправлю новою поштою без передплат.\n\nСамовивіз м. Черкаси.",
@@ -3374,7 +3375,8 @@
    "crmId": "",
    "updated": "2026-12-16T20:05:16.589Z",
    "published": "2026-12-02T14:25:28.807Z",
-   "deleted": null
+   "deleted": null,
+   "category": "01M8SF6SQ96FNXZE13W2NVDK0N"
   },
   {
    "id": "01M8VHM5237J55PSP3ZQRJQH28",
@@ -3382,7 +3384,7 @@
    "title": "Nissan X-Trail T31 бежеві шкіряні сидіння, салон",
    "status": "published",
    "sku": "",
-   "price": 250.0,
+   "price": 250,
    "compareAt": null,
    "currency": "USD",
    "description": "В продажі є шкіряні сидіння з підігрівом, бежевий колір. Зняті з Нісан ікстрейл т31 2007-2014 рік.\n\nСидіння в дуже гарному стані, пошкоджень немає, підігрів та регулювання працюють.\n\nЦіна за передні сидіння 250 дол. Такожє задній диван, але порваний на сидінні. \n\nДодаткові фото відео на вайбер.\nВідправляю без передплат.",
@@ -3395,7 +3397,8 @@
    "crmId": "",
    "updated": "2026-12-16T20:05:07.597Z",
    "published": "2026-12-02T14:13:05.770Z",
-   "deleted": null
+   "deleted": null,
+   "category": "01M8SHRBPBBRJCYN7RSAG46T18"
   },
   {
    "id": "01M9RBPMPP7810DAWQBDND24XN",
@@ -3403,7 +3406,7 @@
    "title": "test",
    "status": "published",
    "sku": "",
-   "price": 222.0,
+   "price": 222,
    "compareAt": null,
    "currency": "USD",
    "description": "test",
@@ -3414,7 +3417,8 @@
    "crmId": "",
    "updated": "2026-12-13T23:34:42.469Z",
    "published": "2026-12-13T18:47:34.407Z",
-   "deleted": "2026-12-16T17:04:15.622Z"
+   "deleted": "2026-12-16T17:04:15.622Z",
+   "category": null
   },
   {
    "id": "01M8VEC4M3J7CQX5CHMFY30JGW",
@@ -3422,7 +3426,7 @@
    "title": "Nissan X-Trail T32 Qashqai j11 КПП коробка передач 6 ступінчаста.",
    "status": "published",
    "sku": "320104BR1D",
-   "price": 350.0,
+   "price": 350,
    "compareAt": null,
    "currency": "UAH",
    "description": "Розборка Запчастини Nissan X-Trail T32 Qashqai j11 .\n\nВ продажі коробка передач на Нісан Ікстрейл Т32, або Нісан Кашкай Ж 11.\n\nЗнята з Nissan X-Trail T32 1.6 дизель.\n\nКоробка перемикає, шумів та вібрацій нема.\n\nКоробка продається в зборі.\n\nГарантія на встановлення.\n\nКаталожний номер 320104BR1D.\n\nВідправка Новою Поштою, або самовивоз.",
@@ -3433,7 +3437,8 @@
    "crmId": "",
    "updated": "2026-12-02T13:49:07.530Z",
    "published": "2026-12-02T13:16:17.447Z",
-   "deleted": null
+   "deleted": null,
+   "category": "01M8P54M34WPCR6Z5FSZ0RXDTH"
   },
   {
    "id": "01M8P7N8T4GQ52MGVYM3TJWAMM",
@@ -3441,7 +3446,7 @@
    "title": "Solar Performance Review",
    "status": "published",
    "sku": "HAL-SVC-003",
-   "price": 9500.0,
+   "price": 9500,
    "compareAt": null,
    "currency": "UAH",
    "description": "A review of a commercial rooftop solar installation’s output, operating profile, and performance data. Includes a findings summary and recommendations for the facilities team. Demo listing: final scope and price are confirmed before work begins.",
@@ -3452,7 +3457,8 @@
    "crmId": "",
    "updated": "2026-11-30T12:42:44.440Z",
    "published": "2026-11-30T12:42:44.440Z",
-   "deleted": "2026-12-02T13:16:28.723Z"
+   "deleted": "2026-12-02T13:16:28.723Z",
+   "category": null
   },
   {
    "id": "01M8P7N8RP5SEFFKKD1C92WA0H",
@@ -3460,7 +3466,7 @@
    "title": "Building Energy Audit",
    "status": "published",
    "sku": "HAL-SVC-002",
-   "price": 12500.0,
+   "price": 12500,
    "compareAt": null,
    "currency": "UAH",
    "description": "A focused review of utility, meter, and building-management data for one commercial property. Includes an energy baseline, prioritized savings opportunities, and a follow-up session. Demo listing: final scope and price are confirmed before work begins.",
@@ -3471,7 +3477,8 @@
    "crmId": "",
    "updated": "2026-11-30T12:42:44.393Z",
    "published": "2026-11-30T12:42:44.393Z",
-   "deleted": "2026-12-02T13:16:28.750Z"
+   "deleted": "2026-12-02T13:16:28.750Z",
+   "category": null
   },
   {
    "id": "01M8P55Z0TAZ682PFYRT1GZG16",
@@ -3479,7 +3486,7 @@
    "title": "Meter Integration Setup",
    "status": "published",
    "sku": "HAL-SVC-001",
-   "price": 18900.0,
+   "price": 18900,
    "compareAt": null,
    "currency": "UAH",
    "description": "A guided setup to connect existing utility meters or a building management system to Halden. Includes a compatibility review, connection plan, and onboarding session. Demo listing: final scope and price are confirmed with our team before an order is accepted.",
@@ -3490,7 +3497,8 @@
    "crmId": "",
    "updated": "2026-11-30T12:42:44.337Z",
    "published": "2026-11-30T12:20:31.136Z",
-   "deleted": "2026-12-02T13:16:28.757Z"
+   "deleted": "2026-12-02T13:16:28.757Z",
+   "category": null
   }
  ],
  "categories": [

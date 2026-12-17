@@ -7,6 +7,18 @@
 <meta name="description" content="Авторозбірка: вживані запчастини для японських автомобілів.">
 <meta name="robots" content="noindex">
 <script>try{var t=localStorage.getItem("site-theme");if(t==="light"||t==="dark")document.documentElement.classList.add(t)}catch(e){}</script>
+<link rel="icon" href="../media/m01.png" type="image/png">
+<link rel="apple-touch-icon" href="../media/m01.png">
+<link rel="canonical" href="https://shop.be4huu.workers.dev/cart/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Auto Save">
+<meta property="og:locale" content="uk_UA">
+<meta property="og:title" content="Ваш кошик">
+<meta property="og:description" content="Авторозбірка: вживані запчастини для японських автомобілів.">
+<meta property="og:url" content="https://shop.be4huu.workers.dev/cart/">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="Ваш кошик">
+<meta name="twitter:description" content="Авторозбірка: вживані запчастини для японських автомобілів.">
 <link rel="stylesheet" href="../styles.css">
 </head>
 <body>
@@ -29,8 +41,10 @@
 <form class="shop-cart__form" data-cart-form>
 <h2>Контактні дані</h2>
 <label>Ім&#39;я<input name="name" required autocomplete="name"></label>
-<label>Email<input name="email" type="email" required autocomplete="email"></label>
-<label><span>Телефон <span class="shop-cart__optional">(необов&#39;язково)</span></span><input name="phone" type="tel" autocomplete="tel"></label>
+<label>Телефон<input name="phone" type="tel" required minlength="10" autocomplete="tel" placeholder="+380501234567"></label>
+<label><span>Email <span class="shop-cart__optional">(необов&#39;язково)</span></span><input name="email" type="email" autocomplete="email"></label>
+<label><span>Месенджер <span class="shop-cart__optional">(необов&#39;язково)</span></span><select name="messenger"><option value="">—</option><option>Telegram</option><option>Viber</option><option>WhatsApp</option><option>Signal</option></select></label>
+<label data-messenger-contact hidden>Логін у месенджері<input name="messengerContact" autocomplete="off" placeholder="@login"></label>
 <div class="shop-cart__honeypot" aria-hidden="true"><label>Website<input name="website" tabindex="-1" autocomplete="off"></label></div>
 <button class="btn btn--lg" type="submit">Надіслати замовлення</button>
 <p class="shop-cart__status" data-cart-status role="status"></p>

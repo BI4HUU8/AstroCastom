@@ -70,7 +70,7 @@
 			if (it) it.qty++;
 			else {
 				const card = b.closest("article");
-				c.push({ slug: d.productSlug, id: d.productId, title: d.productTitle, price: +d.productPriceMinor || 0, currency: d.productCurrency || "UAH", qty: 1, url: card ? (card.querySelector("a[href]") || {}).href : location.href });
+				c.push({ slug: d.productSlug, id: d.productId, crmId: d.productCrmId || "", title: d.productTitle, price: +d.productPriceMinor || 0, currency: d.productCurrency || "UAH", qty: 1, url: card ? (card.querySelector("a[href]") || {}).href : location.href });
 			}
 			save(c);
 			b.dataset.label = b.dataset.label || b.textContent;
@@ -97,6 +97,8 @@
 			else if (e.target.closest(".shop-cart__remove")) { c.splice(+row.dataset.i, 1); save(c); }
 		});
 		const form = cart.querySelector("[data-cart-form]");
+		const msel = form?.querySelector("[name=messenger]"), mbox = form?.querySelector("[data-messenger-contact]");
+		msel?.addEventListener("change", () => { mbox.hidden = !msel.value; });
 		form?.addEventListener("submit", async (e) => {
 			e.preventDefault();
 			const L = cart.dataset, st = cart.querySelector("[data-cart-status]"), btn = form.querySelector("[type=submit]");
@@ -105,16 +107,23 @@
 			if (!L.api) { st.textContent = L.error; return; }
 			btn.disabled = true;
 			st.textContent = "…";
-			const total = c.reduce((s, x) => s + x.price * x.qty, 0);
+			const phone = String(fd.get("phone") || "").trim();
+			if (phone.replace(/\D/g, "").length < 10) { st.textContent = L.phoneError || "Вкажіть телефон (мінімум 10 цифр)."; btn.disabled = false; return; }
+			const email = String(fd.get("email") || "").trim(), messenger = String(fd.get("messenger") || "").trim(), mc = String(fd.get("messengerContact") || "").trim();
+			const payload = { name: fd.get("name"), phone };
+			if (email) payload.email = email;
+			if (messenger) {
+				payload.messenger = messenger;
+				payload.messengerContact = mc || null;
+				payload.notes = "Зв'язок: " + messenger + (mc ? " (" + mc + ")" : "");
+			}
+			payload.source = location.href;
+			payload.items = c.map((x) => ({ crmId: x.crmId || "", quantity: x.qty, fullSlug: "/shop/" + x.slug }));
 			try {
 				const r = await fetch(L.api, {
 					method: "POST",
 					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify({
-						customer_name: fd.get("name"), customer_email: fd.get("email"), customer_phone: fd.get("phone") || "",
-						items: c.map((x) => ({ slug: x.slug, id: x.id, title: x.title, quantity: x.qty, unitPriceMinor: x.price, currency: x.currency })),
-						total_minor: total, currency: c[0].currency, page: location.href,
-					}),
+					body: JSON.stringify(payload),
 				});
 				const j = await r.json().catch(() => ({}));
 				if (r.status === 409) { st.textContent = L.priceChanged; return; }
@@ -124,6 +133,7 @@
 				done.textContent = L.success + (ref ? " " + L.ref + " " + ref : "");
 				done.hidden = false;
 				form.reset();
+				if (mbox) mbox.hidden = true;
 				st.textContent = "";
 				save([]);
 			} catch (err) {
