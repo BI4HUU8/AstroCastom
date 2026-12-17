@@ -13,7 +13,7 @@
    "titleSeparator": "—"
   },
   "orderApiUrl": "https://crm-public.be4huu.workers.dev/api/public/order",
-  "crmUrl": "https://crm-public.be4huu.workers.dev"
+  "crmUrl": "https://crm.be4huu.workers.dev"
  },
  "collections": [
   {
@@ -3634,6 +3634,12 @@
     {
      "label": "Демо блоків",
      "url": "/demo",
+     "type": "page",
+     "classes": ""
+    },
+    {
+     "label": "Головна",
+     "url": "/",
      "type": "page",
      "classes": ""
     }
