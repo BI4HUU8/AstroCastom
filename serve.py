@@ -63,6 +63,11 @@ def list_exports():
             out.append({"path": p.relative_to(EXPORTS).as_posix(), "size": st.st_size, "mtime": int(st.st_mtime * 1000)})
     return out
 
+def data_mtimes():
+    """Час зміни base.json і components.json: адмінка за ним помічає правки з іншої вкладки чи редактора."""
+    return {n: int((ROOT / n).stat().st_mtime * 1000) for n in SAVE_FILES if (ROOT / n).exists()}
+
+
 changes = {"n": 0, "file": ""}
 cond = threading.Condition()
 
@@ -191,7 +196,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if path == "/__astro/events":
             return self.events()
         if path == ADMIN_API + "status":
-            return self.reply_json(200, {"ok": True, "server": "serve.py", "write": self.may_write(), "exports": list_exports()})
+            return self.reply_json(200, {"ok": True, "server": "serve.py", "write": self.may_write(), "exports": list_exports(), "files": data_mtimes()})
         rel = Path(self.translate_path(path))
         if any(part.startswith(".") or part == "node_modules" for part in rel.relative_to(ROOT).parts):
             return self.send_error(403)

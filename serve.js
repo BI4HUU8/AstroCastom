@@ -56,6 +56,11 @@ function safeJoin(base, rel, exts) {
   return target;
 }
 
+function dataMtimes() {
+  const out = {};
+  for (const n of SAVE_FILES) { try { out[n] = Math.round(fs.statSync(path.join(ROOT, n)).mtimeMs); } catch {} }
+  return out;
+}
 function listExports() {
   const out = [];
   const walk = (dir) => {
@@ -92,7 +97,7 @@ const json = (res, status, data) => {
 
 function adminApi(req, res, url) {
   const route = decodeURIComponent(url.pathname).slice(ADMIN_API.length);
-  if (req.method === 'GET' && route === 'status') return json(res, 200, { ok: true, server: 'serve.js', write: mayWrite(req), exports: listExports() });
+  if (req.method === 'GET' && route === 'status') return json(res, 200, { ok: true, server: 'serve.js', write: mayWrite(req), exports: listExports(), files: dataMtimes() });
   if (!mayWrite(req)) return json(res, 403, { error: 'запис дозволено лише з localhost' });
 
   if (req.method === 'DELETE' && route.replace(/\/$/, '') === 'export') {

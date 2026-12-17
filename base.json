@@ -13,7 +13,8 @@
    "titleSeparator": "—"
   },
   "orderApiUrl": "https://crm-public.be4huu.workers.dev/api/public/order",
-  "version": "EmDash v1.8.0"
+  "version": "EmDash v1.8.0",
+  "crmUrl": "https://crm-public.be4huu.workers.dev"
  },
  "collections": [
   {
@@ -252,67 +253,6 @@
       "relationSide": "parent",
       "targetCollection": "products"
      }
-    }
-   ]
-  },
-  {
-   "slug": "shop_orders",
-   "label": "Замовлення",
-   "singular": "Замовлення",
-   "icon": "receipt",
-   "urlPattern": null,
-   "supports": [
-    "drafts"
-   ],
-   "fields": [
-    {
-     "slug": "title",
-     "label": "Замовлення",
-     "type": "string",
-     "required": true,
-     "validation": null
-    },
-    {
-     "slug": "customer_name",
-     "label": "Ім'я клієнта",
-     "type": "string",
-     "required": true,
-     "validation": null
-    },
-    {
-     "slug": "customer_email",
-     "label": "Email клієнта",
-     "type": "string",
-     "required": true,
-     "validation": null
-    },
-    {
-     "slug": "customer_phone",
-     "label": "Телефон клієнта",
-     "type": "string",
-     "required": false,
-     "validation": null
-    },
-    {
-     "slug": "items",
-     "label": "Товари замовлення",
-     "type": "json",
-     "required": true,
-     "validation": null
-    },
-    {
-     "slug": "total_uah",
-     "label": "Сума (грн)",
-     "type": "number",
-     "required": true,
-     "validation": null
-    },
-    {
-     "slug": "order_status",
-     "label": "Статус замовлення",
-     "type": "string",
-     "required": false,
-     "validation": null
     }
    ]
   }
@@ -3655,7 +3595,6 @@
    "deleted": "2026-12-01T19:53:32.191Z"
   }
  ],
- "orders": [],
  "menus": [
   {
    "name": "footer_product",
