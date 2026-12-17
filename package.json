@@ -1,0 +1,13 @@
+{
+  "name": "astrocastom",
+  "version": "1.0.0",
+  "description": "Astro як нативний веб-застосунок: компілятор .astro і роутер на чистому JS у браузері, без збірки",
+  "type": "module",
+  "scripts": {
+    "dev": "node serve.js",
+    "start": "node serve.js",
+    "dev:py": "python3 serve.py"
+  },
+  "keywords": ["astro", "pwa", "no-build", "vanilla-js"],
+  "license": "ISC"
+}

@@ -1,0 +1,34 @@
+---
+// Кнопка «Встановити» з'являється, коли браузер дозволяє встановити PWA.
+---
+<install-button hidden>
+  <button class="btn primary" type="button">⬇ Встановити</button>
+</install-button>
+
+<script>
+  let deferred = null;
+
+  addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    deferred = e;
+    document.querySelectorAll('install-button').forEach((el) => (el.hidden = false));
+  });
+  addEventListener('appinstalled', () => {
+    deferred = null;
+    document.querySelectorAll('install-button').forEach((el) => (el.hidden = true));
+  });
+
+  // Кастомний елемент оживає на кожній сторінці, куди потрапляє — навіть після навігації
+  customElements.define('install-button', class extends HTMLElement {
+    connectedCallback() {
+      this.hidden = !deferred;
+      this.querySelector('button').onclick = async () => {
+        if (!deferred) return;
+        deferred.prompt();
+        await deferred.userChoice;
+        deferred = null;
+        this.hidden = true;
+      };
+    }
+  });
+</script>

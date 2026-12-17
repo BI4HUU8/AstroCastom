@@ -1,0 +1,104 @@
+---
+import Layout from '../layouts/Layout.astro';
+import Card from '../components/Card.astro';
+import Counter from '../components/Counter.astro';
+import posts from '../data/posts.json';
+
+const features = [
+  { icon: '⚡', title: 'Без збірки', text: 'Компілятор .astro працює прямо у браузері — жодного Node чи Vite.' },
+  { icon: '📱', title: 'Нативний застосунок', text: 'Manifest + service worker: встановлення на телефон і робота офлайн.' },
+  { icon: '🧭', title: 'Миттєва навігація', text: 'Клієнтський роутер, prefetch при наведенні та View Transitions.' },
+  { icon: '🎨', title: 'Scoped CSS', text: 'Стилі в <style> діють лише на свій компонент, як в Astro.' },
+];
+const latest = [...posts].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 2);
+---
+<Layout title="Головна">
+  <section class="hero">
+    <h1>Astro як <span>нативний веб-застосунок</span></h1>
+    <p>
+      Пишіть звичайні <code>.astro</code>-компоненти — фронтматер, вирази, слоти, scoped-стилі.
+      Рантайм на чистому JS компілює їх у браузері й працює як PWA.
+    </p>
+    <div class="actions">
+      <a class="btn primary" href="/blog">Читати блог</a>
+      <a class="btn" href="/about">Як це працює</a>
+    </div>
+  </section>
+
+  <section class="grid">
+    {features.map((f) => (
+      <Card title={f.title}>
+        <span slot="icon">{f.icon}</span>
+        {f.text}
+      </Card>
+    ))}
+  </section>
+
+  <section class="demo">
+    <h2>Інтерактивність</h2>
+    <p>Компонент зі скриптом — перейдіть на іншу сторінку й поверніться, він працює далі.</p>
+    <Counter label="Кліки" start={3} />
+  </section>
+
+  <section>
+    <h2>Свіже в блозі</h2>
+    <ul class="posts">
+      {latest.map((post) => (
+        <li>
+          <a href={`/blog/${post.slug}`}>{post.title}</a>
+          <time datetime={post.date}>{new Date(post.date).toLocaleDateString('uk-UA')}</time>
+        </li>
+      ))}
+    </ul>
+  </section>
+</Layout>
+
+<style>
+  .hero {
+    padding-block: 3rem 2rem;
+  }
+  h1 {
+    font-size: clamp(2rem, 5vw, 3.5rem);
+    margin: 0 0 1rem;
+  }
+  h1 span {
+    background: linear-gradient(135deg, #a78bfa, #f43f5e);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+  .hero p {
+    color: var(--muted);
+    font-size: 1.15rem;
+    max-width: 60ch;
+  }
+  .actions {
+    display: flex;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    margin-top: 1.5rem;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 1rem;
+    margin-block: 2rem 3rem;
+  }
+  .demo {
+    margin-bottom: 3rem;
+  }
+  .posts {
+    list-style: none;
+    padding: 0;
+  }
+  .posts li {
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.75rem 0;
+    border-bottom: 1px solid var(--border);
+  }
+  time {
+    color: var(--muted);
+  }
+</style>

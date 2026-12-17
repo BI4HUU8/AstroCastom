@@ -1,0 +1,60 @@
+---
+import Layout from '../../layouts/Layout.astro';
+import Card from '../../components/Card.astro';
+import posts from '../../data/posts.json';
+
+const query = (Astro.url.searchParams.get('q') || '').trim().toLowerCase();
+const list = [...posts]
+  .sort((a, b) => b.date.localeCompare(a.date))
+  .filter((p) => !query || (p.title + p.excerpt).toLowerCase().includes(query));
+---
+<Layout title="Блог" description="Нотатки про AstroCastom">
+  <h1>Блог</h1>
+
+  <form role="search">
+    <input type="search" name="q" value={query} placeholder="Пошук…" aria-label="Пошук у блозі" />
+    <button class="btn" type="submit">Знайти</button>
+  </form>
+
+  {list.length === 0 && <p class="empty">Нічого не знайдено за запитом «{query}».</p>}
+
+  <div class="list">
+    {list.map((post) => (
+      <Card title={post.title} href={`/blog/${post.slug}`}>
+        <p>{post.excerpt}</p>
+        <time datetime={post.date}>{new Date(post.date).toLocaleDateString('uk-UA', { dateStyle: 'long' })}</time>
+      </Card>
+    ))}
+  </div>
+</Layout>
+
+<style>
+  form {
+    display: flex;
+    gap: 0.5rem;
+    margin-bottom: 1.5rem;
+  }
+  input {
+    flex: 1;
+    max-width: 360px;
+    padding: 0.6rem 1rem;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--text);
+    font: inherit;
+  }
+  .list {
+    display: grid;
+    gap: 1rem;
+  }
+  p {
+    margin: 0 0 0.5rem;
+  }
+  time {
+    font-size: 0.85rem;
+  }
+  .empty {
+    color: var(--muted);
+  }
+</style>

@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="uk">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0b1020" />
+    <meta name="color-scheme" content="dark light" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icons/icon-192.png" />
+    <link rel="modulepreload" href="/astro/compiler.js" />
+    <title>AstroCastom</title>
+    <!--
+      Імпорт-мапа для «голих» імпортів у фронтматері та <script>:
+      import confetti from 'canvas-confetti'  →  https://esm.sh/canvas-confetti
+    -->
+    <script type="importmap">
+      { "imports": {} }
+    </script>
+    <script type="module" src="/astro/runtime.js"></script>
+    <style>
+      .astro-boot { position: fixed; inset: 0; display: grid; place-items: center; background: #0b1020; }
+      .astro-boot i { width: 40px; height: 40px; border-radius: 50%; border: 3px solid #ffffff22; border-top-color: #a78bfa; animation: astro-spin .8s linear infinite; }
+      @keyframes astro-spin { to { transform: rotate(1turn); } }
+    </style>
+  </head>
+  <body>
+    <div class="astro-boot" aria-label="Завантаження"><i></i></div>
+    <noscript>Цей сайт — веб-застосунок: увімкніть JavaScript.</noscript>
+  </body>
+</html>

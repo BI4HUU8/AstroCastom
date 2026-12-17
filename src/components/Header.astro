@@ -1,0 +1,79 @@
+---
+import InstallButton from './InstallButton.astro';
+
+const links = [
+  { href: '/', label: 'Головна' },
+  { href: '/blog', label: 'Блог' },
+  { href: '/about', label: 'Як це працює' },
+];
+const path = Astro.url.pathname;
+const isActive = (href) => (href === '/' ? path === '/' : path.startsWith(href));
+---
+<header>
+  <nav class="container">
+    <a href="/" class="logo" aria-label="На головну">
+      <img src="/icons/icon.svg" alt="" width="28" height="28" />
+      <span>AstroCastom</span>
+    </a>
+    <ul>
+      {links.map((link) => (
+        <li>
+          <a href={link.href} class:list={['link', { active: isActive(link.href) }]} aria-current={isActive(link.href) ? 'page' : undefined}>
+            {link.label}
+          </a>
+        </li>
+      ))}
+    </ul>
+    <InstallButton />
+  </nav>
+</header>
+
+<style>
+  header {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    backdrop-filter: blur(12px);
+    background: color-mix(in srgb, var(--bg) 75%, transparent);
+    border-bottom: 1px solid var(--border);
+    view-transition-name: site-header;
+  }
+  nav {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    height: 64px;
+  }
+  .logo {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    color: var(--text);
+    font-weight: 700;
+    text-decoration: none;
+  }
+  ul {
+    display: flex;
+    gap: 0.25rem;
+    list-style: none;
+    margin: 0 auto 0 1rem;
+    padding: 0;
+  }
+  .link {
+    color: var(--muted);
+    text-decoration: none;
+    padding: 0.4rem 0.75rem;
+    border-radius: 999px;
+  }
+  .link:hover {
+    color: var(--text);
+  }
+  .link.active {
+    color: var(--text);
+    background: var(--card);
+  }
+  @media (max-width: 560px) {
+    .logo span { display: none; }
+    ul { margin-left: 0; }
+  }
+</style>

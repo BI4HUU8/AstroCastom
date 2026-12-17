@@ -1,0 +1,25 @@
+---
+import Layout from '../layouts/Layout.astro';
+---
+<Layout title="Не знайдено">
+  <section>
+    <h1>404</h1>
+    <p>Сторінки <code>{Astro.url.pathname}</code> не існує.</p>
+    <a class="btn primary" href="/">На головну</a>
+  </section>
+</Layout>
+
+<style>
+  section {
+    text-align: center;
+    padding-block: 4rem;
+  }
+  h1 {
+    font-size: 6rem;
+    margin: 0;
+    background: linear-gradient(135deg, #a78bfa, #f43f5e);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+</style>
