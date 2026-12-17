@@ -338,7 +338,7 @@ table.table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
 .picker-item .ico { width: 30px; height: 30px; border-radius: 7px; background: var(--bg-muted); display: grid; place-items: center; flex: none; }
 .picker-item b { display: block; font-weight: 500; font-size: 13.5px; }
 .picker-item small { color: var(--text-2); font-size: 12px; line-height: 1.4; display: block; }
-.dropdown { position: fixed; z-index: 60; min-width: 200px; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-lg); padding: 4px; }
+.dropdown { position: fixed; z-index: 60; min-width: 200px; max-width: min(460px, 92vw); max-height: 60vh; overflow: auto; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-lg); padding: 4px; }
 .dropdown button, .dropdown a { display: flex; gap: 8px; align-items: center; width: 100%; padding: 7px 10px; border: 0; background: none; border-radius: 6px; font-size: 13.5px; text-align: start; }
 .dropdown button:hover, .dropdown a:hover { background: var(--bg-hover); }
 .dropdown hr { border: 0; border-top: 1px solid var(--border); margin: 4px 0; }
@@ -1516,7 +1516,7 @@ function viewList(slug) {
 function newItem(slug) {
 	const base = { id: "new", slug: "", title: "", status: "draft", isNew: true };
 	if (slug === "pages") return { ...base, blocks: [] };
-	if (slug === "products") return { ...base, sku: "", price: null, compareAt: null, currency: "UAH", description: "", image: null, gallery: [], active: true, inStock: true, crmId: "" };
+	if (slug === "products") return { ...base, sku: "", price: null, compareAt: null, currency: "UAH", description: "", image: null, gallery: [], active: true, inStock: true, crmId: "", category: null };
 	if (slug === "product_categories") return { ...base, description: "", image: null };
 	return base;
 }
@@ -1528,11 +1528,28 @@ function autoSlug(item, title) {
 	const s = document.getElementById("f-slug");
 	if (s) s.value = item.slug;
 }
+/** Здогад категорії за назвою: категорія з найбільшою кількістю слів, спільних із назвою товару (щонайменше 2). */
 const guessCategory = (prod) => {
-	const words = prod.title.toLowerCase().split(/\s+/).slice(0, 3);
-	return live(D.categories).find((c) => words.slice(0, 2).every((w) => c.title.toLowerCase().includes(w))) ||
-		live(D.categories).find((c) => c.title.toLowerCase().includes(words[0]));
+	const words = (s) => new Set(String(s || "").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 1));
+	const own = words(prod.title);
+	let best = null, score = 1;
+	for (const c of live(D.categories)) {
+		const cw = words(c.title);
+		const n = [...cw].filter((w) => own.has(w)).length;
+		if (n > score || (n === score && best && cw.size < words(best.title).size)) (best = c), (score = n);
+	}
+	return best;
 };
+/** Категорія товару — явне поле category (id категорії); видалена або відсутня → null. */
+const catOf = (prod) => (prod?.category ? live(D.categories).find((c) => c.id === prod.category) || null : null);
+/** Разова міграція: товарам без поля category підставити категорію, вгадану за назвою. */
+function migrateCategories() {
+	const todo = D.products.filter((p) => p.category === undefined);
+	if (!todo.length) return 0;
+	for (const p of todo) p.category = guessCategory(p)?.id || null;
+	Store.touch("base");
+	return todo.length;
+}
 
 function fieldValue(slug, item, f) {
 	return item[fkey(slug, f)];
@@ -1562,13 +1579,16 @@ function renderField(slug, item, f) {
 			return `<div class="field">${label}<select class="select" id="${id}" style="max-width:220px" ${bind(item, key)}>${options.map((o) => `<option ${o === v ? "selected" : ""}>${esc(o)}</option>`).join("")}</select></div>`;
 		}
 		case "reference": {
-			const refs = slug === "products" ? [guessCategory(item)].filter(Boolean) : live(D.products).filter((p) => guessCategory(p)?.id === item.id);
+			const isProd = slug === "products";
+			const refs = isProd ? [catOf(item)].filter(Boolean) : live(D.products).filter((p) => catOf(p)?.id === item.id);
 			const target = COL[f.validation?.targetCollection];
+			const unlink = (r) => pick(() => (isProd ? (item.category = null) : (r.category = null)));
 			return `<div class="field">${label}
 				${refs.map((r) => `<div class="ref-card" style="margin-bottom:6px">${r.image ? `<img class="thumb" src="${esc(r.image)}" style="width:32px;height:32px;border-radius:5px;object-fit:cover" alt="">` : ic(COL_ICON[target?.slug] || "link")}
-					<div class="grow"><b style="font-weight:500">${esc(r.title)}</b><small class="mono">${esc(r.slug)}</small></div>
-					<button class="btn btn-ghost btn-sm btn-icon" aria-label="Прибрати">${ic("x", "i-sm")}</button></div>`).join("")}
-				<button class="btn btn-sm" data-act="pick-ref" data-target="${esc(target?.slug)}">${ic("link", "i-sm")} ${refs.length && slug === "products" ? "Замінити посилання" : "Додати посилання"}</button></div>`;
+					<div class="grow"><a href="#/content/${esc(target?.slug)}/${esc(r.id)}" style="font-weight:500">${esc(r.title)}</a><small class="mono">${esc(r.slug)}</small></div>
+					<button class="btn btn-ghost btn-sm btn-icon" data-act="run" ${unlink(r)} aria-label="Прибрати" title="${isProd ? "Прибрати категорію" : "Прибрати товар із категорії"}">${ic("x", "i-sm")}</button></div>`).join("")}
+				${!refs.length ? `<div class="hint" style="margin:0 0 8px">${isProd ? "Без категорії: товар видно лише в загальному каталозі." : "У категорії поки немає товарів."}</div>` : ""}
+				<button class="btn btn-sm" data-act="pick-ref" data-target="${esc(target?.slug)}">${ic("link", "i-sm")} ${isProd ? (refs.length ? "Змінити категорію" : "Обрати категорію") : "Додати товар"}</button></div>`;
 		}
 		case "repeater": {
 			const items = Array.isArray(v) ? v : [];
@@ -2180,7 +2200,7 @@ function viewSettingsPage(id) {
 			<div class="field" style="margin:0"><label>Адреса API замовлень</label><input class="input mono-input" value="${esc(D.site.orderApiUrl)}" ${bind(D.site, "orderApiUrl")}><div class="hint">Повна URL-адреса, на яку кошик надсилає замовлення (POST).</div></div></div>`,
 		seo: () => `${settingsHead("SEO", "Пошукова оптимізація та верифікація")}
 			<div class="panel"><h3>Заголовки</h3><div class="field"><label>Розділювач у заголовку</label><input class="input" value="${esc(D.site.seo.titleSeparator || "—")}" style="max-width:120px" ${bind(D.site.seo, "titleSeparator")}><div class="hint">Між назвою сторінки й назвою сайту: «Контакти ${esc(D.site.seo.titleSeparator || "—")} ${esc(D.site.title)}»</div></div>
-				<div class="field"><label>Типове зображення для соцмереж</label><div class="dropzone" data-act="media-picker">${ic("upload", "i-lg")}<span>Перетягніть зображення сюди або <u>оберіть</u></span></div></div></div>
+				<div class="field"><label>Типове зображення для соцмереж</label>${imageField(D.site.seo.image, (src) => (D.site.seo.image = src || undefined))}<div class="hint">Іде в <span class="tag">og:image</span> і <span class="tag">twitter:image</span> сторінок, де немає власного OG-зображення (у товарів і категорій спершу береться їхнє фото). Найкраще 1200×630.${siteBase() ? "" : " Вкажіть URL сайту в «Загальних», щоб адреса картинки була абсолютною."}</div></div></div>
 			<div class="panel"><h3>Верифікація</h3><div class="field"><label>Google Search Console</label><input class="input mono-input" placeholder="Значення content мета-тега" value="${esc(D.site.seo.google)}" ${bind(D.site.seo, "google")}></div><div class="field"><label>Bing Webmaster</label><input class="input mono-input" placeholder="Значення content мета-тега" value="${esc(D.site.seo.bing)}" ${bind(D.site.seo, "bing")}></div><div class="hint">Додається в &lt;head&gt; усіх сторінок експорту.</div></div>
 			<div class="panel"><h3>robots.txt і sitemap.xml</h3><textarea class="textarea code-area" style="min-height:130px" ${bind(D.site.seo, "robots")}>${esc(D.site.seo.robots ?? defaultRobots())}</textarea>
 				<div class="hint">Потрапляє в експорт як <span class="tag">robots.txt</span>. Рядок <span class="tag">Sitemap:</span> додається автоматично, якщо його немає. <span class="tag">sitemap.xml</span> збирається з опублікованих сторінок, товарів і категорій (без позначених «Приховати від пошукових систем»).</div>
@@ -2461,8 +2481,22 @@ document.addEventListener("click", (e) => {
 			uploadMedia();
 			break;
 		case "pick-ref":
-			dropdown(el, (el.dataset.target === "products" ? live(D.products) : live(D.categories)).slice(0, 8).map((x) => ({ label: x.title, icon: COL_ICON[el.dataset.target], msg: `Обрано: ${x.title}` })));
+		{
+			const it = S.current?.item;
+			if (!it) break;
+			const tgt = el.dataset.target;
+			if (tgt === "products") {
+				if (it.isNew) { toast("Спершу збережіть категорію, потім додавайте товари", true); break; }
+				const free = live(D.products).filter((p) => catOf(p)?.id !== it.id);
+				if (!free.length) { toast("Усі товари вже в цій категорії"); break; }
+				dropdown(el, free.map((p) => ({ label: p.title + (catOf(p) ? ` · зараз: ${catOf(p).title}` : ""), icon: COL_ICON.products, act: "run", data: pick(() => (p.category = it.id)) })));
+			} else {
+				const cats = live(D.categories);
+				if (!cats.length) { toast("Ще немає категорій товарів", true); break; }
+				dropdown(el, cats.map((c) => ({ label: c.title + (c.id === it.category ? " ✓" : ""), icon: COL_ICON.product_categories, act: "run", data: pick(() => (it.category = c.id)) })));
+			}
 			break;
+		}
 		case "media-open":
 			openMediaDetail(el.dataset.id);
 			break;
@@ -3356,7 +3390,7 @@ function shopProducts(catSlug) {
 		.sort((a, b) => String(b.published || b.updated || "").localeCompare(String(a.published || a.updated || "")));
 	if (!has(catSlug)) return all;
 	const c = live(D.categories).find((x) => x.slug === catSlug);
-	return c ? all.filter((p) => guessCategory(p)?.id === c.id) : all;
+	return c ? all.filter((p) => catOf(p)?.id === c.id) : all;
 }
 const findProduct = (slug) => {
 	const all = pubOf(D.products);
@@ -3891,8 +3925,51 @@ const localize = (html, ctx) =>
 		.replace(/(\s(?:href|src|poster|action)=")([^"]*)"/g, (m, a, u) => `${a}${siteURL(u, ctx)}"`)
 		.replace(/url\((['"]?)\/?(media\/[^'")]+)\1\)/g, (m, qt, u) => `url(${qt}${ctx.prefix}${u}${qt})`);
 
-function sitePage({ title, body, ctx, description = "", noindex = false }) {
+/** Абсолютна адреса файлу чи сторінки сайту: з URL сайту, а без нього — відносна для цієї сторінки. */
+const absURL = (u, ctx) => {
+	if (!has(u)) return "";
+	if (/^(?:https?:)?\/\//i.test(u)) return u;
+	const b = siteBase();
+	return b ? b + "/" + encodePath(String(u).replace(/^\/+/, "")) : siteURL(u.startsWith("media/") ? u : "/" + u.replace(/^\/+/, ""), ctx);
+};
+const pageURL = (dir) => (siteBase() ? siteBase() + "/" + dir.split("/").filter(Boolean).map(encodeURIComponent).join("/") + (dir ? "/" : "") : "");
+const ICON_TYPE = { png: "image/png", svg: "image/svg+xml", ico: "image/x-icon", webp: "image/webp", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", avif: "image/avif" };
+
+/** <head>: favicon, canonical, Open Graph і Twitter Card. */
+function headMeta({ title, description, ctx, seo }) {
+	const out = [];
+	const fav = D.site.favicon || D.site.logo;
+	if (has(fav)) {
+		const type = ICON_TYPE[String(fav).split(/[?#]/)[0].split(".").pop().toLowerCase()];
+		out.push(`<link rel="icon" href="${esc(fav)}"${type ? ` type="${type}"` : ""}>`, `<link rel="apple-touch-icon" href="${esc(fav)}">`);
+	}
+	if (!seo) return out.join("\n");
+	const canonical = has(seo.canonical) ? seo.canonical : seo.dir != null ? pageURL(seo.dir) : "";
+	if (has(canonical)) out.push(`<link rel="canonical" href="${esc(canonical)}">`);
+	const img = absURL(seo.image || D.site.seo?.image, ctx);
+	const ogTitle = seo.title || title;
+	const desc = has(description) ? excerpt(description, 200) : "";
+	const og = [
+		["og:type", seo.type || "website"],
+		["og:site_name", D.site.title],
+		["og:locale", "uk_UA"],
+		["og:title", ogTitle],
+		["og:description", desc],
+		["og:url", canonical],
+		["og:image", img],
+		["og:image:alt", img ? seo.imageAlt || ogTitle : ""],
+	];
+	for (const [k, v] of og) if (has(v)) out.push(`<meta property="${k}" content="${esc(v)}">`);
+	const m = img && D.media.find((x) => x.src === (seo.image || D.site.seo?.image));
+	if (m?.width && m?.height) out.push(`<meta property="og:image:width" content="${m.width}">`, `<meta property="og:image:height" content="${m.height}">`);
+	out.push(`<meta name="twitter:card" content="${img ? "summary_large_image" : "summary"}">`);
+	for (const [k, v] of [["twitter:title", ogTitle], ["twitter:description", desc], ["twitter:image", img]]) if (has(v)) out.push(`<meta name="${k}" content="${esc(v)}">`);
+	return out.join("\n");
+}
+
+function sitePage({ title, body, ctx, description = "", noindex = false, seo = null }) {
 	const t = D.theme || {};
+	const meta = headMeta({ title, description, ctx, seo });
 	const font = t.enabled !== false && has(t.fontStylesheetUrl) ? `<link rel="stylesheet" href="${esc(t.fontStylesheetUrl)}">\n` : "";
 	const SC = "script";
 	const html = `<!doctype html>
@@ -3902,7 +3979,7 @@ function sitePage({ title, body, ctx, description = "", noindex = false }) {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)}</title>
 ${has(description) ? `<meta name="description" content="${esc(excerpt(description, 180))}">\n` : ""}${noindex ? '<meta name="robots" content="noindex">\n' : ""}${has(D.site.seo?.google) ? `<meta name="google-site-verification" content="${esc(D.site.seo.google)}">\n` : ""}${has(D.site.seo?.bing) ? `<meta name="msvalidate.01" content="${esc(D.site.seo.bing)}">\n` : ""}<${SC}>try{var t=localStorage.getItem("site-theme");if(t==="light"||t==="dark")document.documentElement.classList.add(t)}catch(e){}</${SC}>
-${font}<link rel="stylesheet" href="/styles.css">
+${meta ? meta + "\n" : ""}${font}<link rel="stylesheet" href="/styles.css">
 </head>
 <body>
 <a class="skip-link" href="#main">Перейти до вмісту</a>
@@ -4104,7 +4181,8 @@ function buildSite({ fileLinks = false } = {}) {
 	const ctxFor = (dir, extra = {}) => ({ prefix: "../".repeat(dir.split("/").filter(Boolean).length), fileLinks, scripts: new Set(), hasCart, ...extra });
 	const urls = [];
 	const emit = (dir, title, body, ctx, description, meta = {}) => {
-		files.push([dir + "index.html", sitePage({ title, body, ctx, description, noindex: meta.noindex })]);
+		const seo = { dir, type: "website", ...(meta.seo || {}) };
+		files.push([dir + "index.html", sitePage({ title, body, ctx, description, noindex: meta.noindex, seo })]);
 		if (!meta.noindex) urls.push({ dir, lastmod: meta.lastmod });
 	};
 	const pageTitle = (p) => (p.slug === "home" ? site + (has(D.site.tagline) ? sep + D.site.tagline : "") : (p.seo?.title || p.title) + sep + site);
@@ -4116,7 +4194,7 @@ function buildSite({ fileLinks = false } = {}) {
 		if (taken.has(dir)) continue;
 		taken.add(dir);
 		const ctx = ctxFor(dir, { page: p });
-		emit(dir, pageTitle(p), renderBlocks(p.blocks, ctx), ctx, p.seo?.description || D.site.tagline, { noindex: p.seo?.noindex || p.slug === "cart", lastmod: p.updated });
+		emit(dir, pageTitle(p), renderBlocks(p.blocks, ctx), ctx, p.seo?.description || D.site.tagline, { noindex: p.seo?.noindex || p.slug === "cart", lastmod: p.updated, seo: { title: p.seo?.title || (p.slug === "home" ? site : p.title), canonical: p.seo?.canonical, image: p.seo?.image } });
 	}
 	if (!taken.has("")) {
 		const ctx = ctxFor("");
@@ -4133,12 +4211,12 @@ function buildSite({ fileLinks = false } = {}) {
 		for (const p of products) {
 			const dir = `shop/${safeSlug(p.slug)}/`;
 			const ctx = ctxFor(dir, { product: p });
-			emit(dir, p.title + sep + site, renderBlocks(blocks, ctx), ctx, p.description, { noindex: p.seo?.noindex, lastmod: p.updated });
+			emit(dir, (p.seo?.title || p.title) + sep + site, renderBlocks(blocks, ctx), ctx, p.seo?.description || p.description, { noindex: p.seo?.noindex, lastmod: p.updated, seo: { type: "product", title: p.seo?.title || p.title, canonical: p.seo?.canonical, image: p.seo?.image || p.image || p.gallery?.[0], imageAlt: p.title } });
 		}
 		for (const c of pubOf(D.categories)) {
 			const dir = `shop/category/${safeSlug(c.slug)}/`;
 			const ctx = ctxFor(dir);
-			emit(dir, c.title + sep + site, header(c.title, c.description, "Каталог") + renderBlock({ _type: "shop_products", values: { _products: shopProducts(c.slug), _empty: "У цій категорії поки немає товарів." } }, ctx), ctx, c.description, { noindex: c.seo?.noindex, lastmod: c.updated });
+			emit(dir, (c.seo?.title || c.title) + sep + site, header(c.title, c.description, "Каталог") + renderBlock({ _type: "shop_products", values: { _products: shopProducts(c.slug), _empty: "У цій категорії поки немає товарів." } }, ctx), ctx, c.seo?.description || c.description, { noindex: c.seo?.noindex, lastmod: c.updated, seo: { title: c.seo?.title || c.title, canonical: c.seo?.canonical, image: c.seo?.image || c.image, imageAlt: c.title } });
 		}
 		if (!taken.has("shop/")) {
 			const ctx = ctxFor("shop/");
@@ -4404,8 +4482,10 @@ document.documentElement.classList.toggle("dark", S.dark);
 shell();
 onDirty();
 window.addEventListener("hashchange", () => { S.listTab = "all"; render(); });
+const migrated = migrateCategories();
 render();
-if (Store.restored) toast("Відновлено незбережені зміни з минулого сеансу");
+if (migrated) toast(`Товарам (${migrated}) призначено категорії за назвою. Перевірте їх і збережіть`);
+else if (Store.restored) toast("Відновлено незбережені зміни з минулого сеансу");
 </script>
 </body>
 </html>
