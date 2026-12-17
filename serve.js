@@ -110,6 +110,15 @@ function adminApi(req, res, url) {
     }
     return json(res, 200, { ok: true, removed });
   }
+  if (req.method === 'DELETE' && route.startsWith('media/')) {
+    let target;
+    try { target = safeJoin(MEDIA, route.slice(6), MEDIA_EXT); } catch (e) { return json(res, 400, { error: e.message }); }
+    if (!fs.existsSync(target) || !fs.statSync(target).isFile()) return json(res, 404, { error: 'файлу немає в media/' });
+    fs.unlinkSync(target);
+    const rel = path.relative(ROOT, target).split(path.sep).join('/');
+    console.log(`  ✗ ${rel}`);
+    return json(res, 200, { ok: true, path: rel });
+  }
   if (req.method !== 'PUT') return json(res, 405, { error: 'метод не підтримується' });
 
   const slash = route.indexOf('/');

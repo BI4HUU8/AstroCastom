@@ -179,8 +179,22 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.reply_json(200, {"ok": True, "path": target.relative_to(ROOT).as_posix(), "size": len(body)})
 
     def do_DELETE(self):
-        """DELETE /__admin/export — очистити exports/ (README.md лишається)."""
-        if self.path.split("?", 1)[0].rstrip("/") != ADMIN_API + "export":
+        """DELETE /__admin/export — очистити exports/ (README.md лишається);
+        DELETE /__admin/media/<файл> — видалити файл із media/."""
+        path = self.path.split("?", 1)[0]
+        if path.startswith(ADMIN_API + "media/"):
+            if not self.may_write():
+                return self.reply_json(403, {"error": "запис дозволено лише з localhost"})
+            try:
+                _, target = self.admin_target()
+            except (LookupError, ValueError) as e:
+                return self.reply_json(400, {"error": str(e)})
+            if not target.is_file():
+                return self.reply_json(404, {"error": "файлу немає в media/"})
+            target.unlink()
+            print(f"  ✗ {target.relative_to(ROOT).as_posix()}")
+            return self.reply_json(200, {"ok": True, "path": target.relative_to(ROOT).as_posix()})
+        if path.rstrip("/") != ADMIN_API + "export":
             return self.send_error(405)
         if not self.may_write():
             return self.reply_json(403, {"error": "запис дозволено лише з localhost"})

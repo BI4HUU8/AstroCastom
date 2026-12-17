@@ -206,6 +206,8 @@ svg.i-lg { width: 20px; height: 20px; }
 .rows .ok { color: var(--success); }
 
 .toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 14px; }
+.bulk-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 14px; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-active); font-size: 13px; }
+.bulk-bar[hidden] { display: none; }
 .tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--border); margin-bottom: 14px; }
 .tab { padding: 8px 12px; font-size: 13.5px; border: 0; background: none; border-bottom: 2px solid transparent; margin-bottom: -1px; color: var(--text-2); display: inline-flex; gap: 6px; align-items: center; }
 .tab.active { color: var(--text); border-bottom-color: var(--text); font-weight: 500; }
@@ -1396,8 +1398,63 @@ function applyList() {
 	const size = pageSize(), pages = Math.max(1, Math.ceil(match.length / size));
 	S.page = Math.min(Math.max(1, S.page || 1), pages);
 	const lo = (S.page - 1) * size, vis = new Set(match.slice(lo, lo + size));
-	rows.forEach((tr) => (tr.hidden = !vis.has(tr)));
+	rows.forEach((tr) => {
+		tr.hidden = !vis.has(tr);
+		const c = tr.querySelector('[data-act-input="bulk-one"]');
+		if (tr.hidden && c) c.checked = false;
+	});
+	bulkSync();
 	pg.innerHTML = pagerHTML({ from: lo + 1, to: lo + vis.size, total: match.length, page: S.page, pages, size });
+}
+/** Позначені рядки списку → панель масових дій і стан «Обрати всі». */
+const bulkIds = () => [...document.querySelectorAll('tr[data-row]:not([hidden]) [data-act-input="bulk-one"]:checked')].map((c) => c.closest("tr").dataset.id);
+function bulkSync() {
+	const bar = document.getElementById("bulk-bar");
+	if (!bar) return;
+	const n = bulkIds().length, total = document.querySelectorAll("tr[data-row]:not([hidden])").length;
+	bar.hidden = !n;
+	document.getElementById("bulk-count").textContent = `Обрано: ${n}`;
+	const all = document.querySelector('[data-act-input="bulk-all"]');
+	if (all) { all.checked = n > 0 && n === total; all.indeterminate = n > 0 && n < total; }
+}
+/** Масова дія над позначеними записами колекції slug: publish | draft | trash | restore | purge. */
+function bulkOp(slug, op) {
+	const arr = itemsOf(slug);
+	const ids = new Set(bulkIds());
+	let items = arr.filter((x) => ids.has(x.id));
+	if (!items.length) return;
+	const skipped = [];
+	if (op === "publish") {
+		items = items.filter((it) => it.status !== "published");
+		items = items.filter((it) => {
+			const err = validateItem(slug, it, true).find((v) => v.level === "error");
+			if (err) skipped.push(`«${it.title || "без назви"}»: ${err.msg}`);
+			return !err;
+		});
+	}
+	if (op === "draft") items = items.filter((it) => it.status === "published");
+	if (op === "restore") items = items.filter((it) => {
+		const clash = validateItem(slug, { ...it, deleted: null }).find((v) => v.field === "slug");
+		if (clash) skipped.push(`«${it.title}»: ${clash.msg}`);
+		return !clash;
+	});
+	if (op === "draft" || op === "trash") {
+		const refs = items.flatMap((it) => (it.slug === "home" && slug === "pages" ? [] : menuRefs(slug, it)));
+		if (refs.length && !confirm(`Обрані записи використовуються:\n\n${refs.slice(0, 12).map((r) => "• " + r).join("\n")}${refs.length > 12 ? `\n…і ще ${refs.length - 12}` : ""}\n\nПісля цього посилання стануть зламаними. Продовжити?`)) return;
+	}
+	if (op === "purge" && items.length && !confirm(`Видалити назавжди записів: ${items.length}? Це не можна скасувати після збереження.`)) return;
+	const now = nowISO();
+	for (const it of items) {
+		if (op === "publish") Object.assign(it, { status: "published", updated: now, published: now });
+		if (op === "draft") Object.assign(it, { status: "draft", updated: now });
+		if (op === "trash") it.deleted = now;
+		if (op === "restore") it.deleted = null;
+		if (op === "purge") arr.splice(arr.indexOf(it), 1);
+	}
+	if (items.length) { Store.touch("base"); rerender(); }
+	const done = { publish: "Опубліковано", draft: "Знято з публікації", trash: "Переміщено в кошик", restore: "Відновлено", purge: "Видалено" }[op];
+	if (skipped.length) toast(`${done}: ${items.length}. Пропущено ${skipped.length}: ${skipped.slice(0, 2).join(" · ")}`, true);
+	else toast(items.length ? `${done}: ${items.length}` : "Нічого змінювати: обрані записи вже в цьому стані");
 }
 const empty = (icon, title, text, action = "") =>
 	`<div class="empty"><div class="ico">${ic(icon, "i-lg")}</div><h3>${esc(title)}</h3><p>${esc(text)}</p>${action ? `<div style="margin-top:14px">${action}</div>` : ""}</div>`;
@@ -1524,6 +1581,11 @@ function viewDashboard() {
 	</div>`;
 }
 
+/** Сортування списку для перегляду: [значення, назва в списку, заголовок колонки]. Порядок у base.json не змінює. */
+const LIST_SORT = [["", "Порядок на сайті", "Оновлено"], ["created", "Новіші за створенням", "Створено"], ["updated", "Новіші за оновленням", "Оновлено"], ["published", "Новіші за публікацією", "Опубліковано"]];
+/** Дата запису за ключем; для старих записів без created — дата публікації або оновлення. */
+const dateOf = (it, key) => String((key === "published" ? it.published : key === "created" ? it.created || it.published || it.updated : it.updated) || "");
+
 /** Порядок записів = порядок масиву в base.json. Переносить it перед/після target (after = true). */
 function moveItem(arr, it, target, after) {
 	if (!it || !target || it === target) return false;
@@ -1540,7 +1602,11 @@ function viewList(slug) {
 	const rows = S.listTab === "trash" ? trash(all) : live(all);
 	const isProd = slug === "products";
 	const isCat = slug === "product_categories";
+	const sortKey = S.listTab === "trash" ? "" : S.listSort || "";
+	if (sortKey) rows.sort((a, b) => dateOf(b, sortKey).localeCompare(dateOf(a, sortKey)));
 	const sortable = (isProd || isCat) && S.listTab !== "trash";
+	const manual = sortable && !sortKey;
+	const dateLabel = S.listTab === "trash" ? "Видалено" : LIST_SORT.find(([v]) => v === sortKey)?.[2] || "Оновлено";
 	const head = `
 		<div class="page-head">
 			<h1>${esc(col.label)}</h1>
@@ -1552,31 +1618,29 @@ function viewList(slug) {
 		</div>`;
 	const toolbar = `
 		<div class="toolbar">
-			<div class="input-icon" style="width:260px">${ic("search", "i-sm")}<input class="input input-sm" placeholder="Шукати ${esc(col.label.toLowerCase())}…" data-act-input="filter-rows"></div>
-			<select class="select select-sm" style="width:150px" data-act-input="filter-status" aria-label="Фільтр за статусом"><option value="">Усі статуси</option><option value="published">Опубліковано</option><option value="draft">Чернетка</option></select>
-			<select class="select select-sm" style="width:130px"><option>Усі підписи</option></select>
-			<select class="select select-sm" style="width:120px"><option>Створено</option><option>Оновлено</option><option>Опубліковано</option></select>
-			<button class="btn btn-sm">${ic("calendar", "i-sm")} Діапазон дат</button>
-			${sortable && rows.length > 1 ? `<span style="flex:1"></span><button class="btn btn-sm" data-act="order-by-date" data-col="${slug}" title="Новіші зверху">${ic("calendar", "i-sm")} Сортувати за датою</button>` : ""}
+			<div class="input-icon" style="width:260px">${ic("search", "i-sm")}<input class="input input-sm" placeholder="Шукати ${esc(col.label.toLowerCase())}…" value="${esc(S.listQ || "")}" data-act-input="filter-rows"></div>
+			<select class="select select-sm" style="width:150px" data-act-input="filter-status" aria-label="Фільтр за статусом">${[["", "Усі статуси"], ["published", "Опубліковано"], ["draft", "Чернетка"]].map(([v, l]) => `<option value="${v}" ${(S.listStatus || "") === v ? "selected" : ""}>${l}</option>`).join("")}</select>
+			${S.listTab === "trash" ? "" : `<select class="select select-sm" style="width:190px" data-act-input="list-sort" aria-label="Сортування">${LIST_SORT.map(([v, l]) => `<option value="${v}" ${sortKey === v ? "selected" : ""}>${v || sortable ? l : "Без сортування"}</option>`).join("")}</select>`}
+			${manual && rows.length > 1 ? `<span style="flex:1"></span><button class="btn btn-sm" data-act="order-by-date" data-col="${slug}" title="Новіші зверху">${ic("calendar", "i-sm")} Сортувати за датою</button>` : ""}
 		</div>`;
 	const body = rows.length
 		? `<table class="table">
-			<thead><tr>${sortable ? "<th style='width:26px'></th>" : ""}<th class="w-check"><input type="checkbox" class="checkbox" aria-label="Обрати всі"></th>
+			<thead><tr>${manual ? "<th style='width:26px'></th>" : ""}<th class="w-check"><input type="checkbox" class="checkbox" data-act-input="bulk-all" aria-label="Обрати всі"></th>
 				${isProd || isCat ? "<th style='width:52px'></th>" : ""}
-				<th>Заголовок ↕</th>${isProd ? "<th>Ціна</th><th>Наявність</th>" : ""}${slug === "pages" ? "<th>Адреса</th>" : ""}
-				<th>Статус ↕</th><th>Дата ↓</th><th class="w-act"></th></tr></thead>
+				<th>Заголовок</th>${isProd ? "<th>Ціна</th><th>Наявність</th>" : ""}${slug === "pages" ? "<th>Адреса</th>" : ""}
+				<th>Статус</th><th>${dateLabel}${sortKey ? " ↓" : ""}</th><th class="w-act"></th></tr></thead>
 			<tbody>
 			${rows
 				.map(
-					(r) => `<tr data-row="${esc(r.title.toLowerCase())}" data-status="${esc(r.status || "")}" ${sortable ? `data-id="${esc(r.id)}" data-col="${slug}"` : ""}>
-					${sortable ? `<td><span class="row-grip" title="Перетягніть, щоб змінити порядок">${ic("grip", "i-sm")}</span></td>` : ""}
-					<td><input type="checkbox" class="checkbox" aria-label="Обрати"></td>
+					(r) => `<tr data-row="${esc(r.title.toLowerCase())}" data-status="${esc(r.status || "")}" data-id="${esc(r.id)}" data-col="${slug}">
+					${manual ? `<td><span class="row-grip" title="Перетягніть, щоб змінити порядок">${ic("grip", "i-sm")}</span></td>` : ""}
+					<td><input type="checkbox" class="checkbox" data-act-input="bulk-one" aria-label="Обрати"></td>
 					${isProd || isCat ? `<td>${r.image ? `<img class="thumb" src="${esc(r.image)}" alt="">` : `<span class="thumb"></span>`}</td>` : ""}
 					<td class="title-cell"><a href="#/content/${slug}/${r.id}">${esc(r.title)}</a>${SPECIAL[r.slug] && slug === "pages" ? ` <span class="badge" style="margin-inline-start:6px">${esc(SPECIAL[r.slug])}</span>` : ""}</td>
 					${isProd ? `<td style="white-space:nowrap">${price(r.price, r.currency)}${r.compareAt ? ` <s class="faint">${price(r.compareAt, r.currency)}</s>` : ""}</td><td>${r.inStock ? '<span class="badge badge-success">В наявності</span>' : '<span class="badge">Немає</span>'}</td>` : ""}
 					${slug === "pages" ? `<td><span class="mono faint">/${r.slug === "home" ? "" : esc(r.slug)}</span></td>` : ""}
 					<td>${statusBadge(r)}</td>
-					<td class="muted">${fmtDate(r.deleted || r.updated)}</td>
+					<td class="muted">${fmtDate(S.listTab === "trash" ? r.deleted : dateOf(r, sortKey || "updated"))}</td>
 					<td class="w-act"><button class="btn btn-ghost btn-sm btn-icon" data-act="row-menu" data-col="${slug}" data-id="${r.id}" aria-label="Дії">${ic("more")}</button></td>
 				</tr>`,
 				)
@@ -1585,7 +1649,10 @@ function viewList(slug) {
 		: S.listTab === "trash"
 			? empty("trash", "Кошик порожній", "Видалені записи з'являться тут, звідки їх можна відновити.")
 			: empty(COL_ICON[slug], `Ще немає записів`, `Створіть перший запис у розділі «${col.label}».`, `<a class="btn btn-primary" href="#/content/${slug}/new">${ic("plus", "i-sm")} Додати</a>`);
-	return `<div class="page">${head}${toolbar}<div class="card">${body}${rows.length ? pager() : ""}</div>${sortable && rows.length > 1 ? `<p class="hint" style="margin-top:12px">Порядок у списку — це порядок на сайті: ${isProd ? "у каталозі, на сторінках категорій і в блоках товарів" : "у блоку категорій"}. Перетягніть рядок за ручку ліворуч або скористайтеся «⋯» → «Вище»/«Нижче». Нові записи з'являються зверху.</p>` : ""}</div>`;
+	const bulk = rows.length ? `<div class="bulk-bar" id="bulk-bar" hidden><b id="bulk-count"></b>${S.listTab === "trash"
+		? `<button class="btn btn-sm" data-act="bulk" data-col="${slug}" data-op="restore">${ic("undo", "i-sm")} Відновити</button><button class="btn btn-sm btn-danger" data-act="bulk" data-col="${slug}" data-op="purge">${ic("trash", "i-sm")} Видалити назавжди</button>`
+		: `<button class="btn btn-sm" data-act="bulk" data-col="${slug}" data-op="publish">${ic("globe", "i-sm")} Опублікувати</button><button class="btn btn-sm" data-act="bulk" data-col="${slug}" data-op="draft">${ic("eyeOff", "i-sm")} У чернетки</button><button class="btn btn-sm" data-act="bulk" data-col="${slug}" data-op="trash">${ic("trash", "i-sm")} У кошик</button>`}<span style="flex:1"></span><button class="btn btn-ghost btn-sm" data-act="bulk-clear">Зняти виділення</button></div>` : "";
+	return `<div class="page">${head}${toolbar}${bulk}<div class="card">${body}${rows.length ? pager() : ""}</div>${sortable && sortKey && rows.length > 1 ? `<p class="hint" style="margin-top:12px">Зараз список відсортовано за датою лише для перегляду — порядок на сайті не змінився. Щоб перетягувати рядки, оберіть «Порядок на сайті».</p>` : ""}${manual && rows.length > 1 ? `<p class="hint" style="margin-top:12px">Порядок у списку — це порядок на сайті: ${isProd ? "у каталозі, на сторінках категорій і в блоках товарів" : "у блоку категорій"}. Перетягніть рядок за ручку ліворуч або скористайтеся «⋯» → «Вище»/«Нижче». Нові записи з'являються зверху.</p>` : ""}</div>`;
 }
 
 /* ================= Редактор запису ================= */
@@ -1985,6 +2052,31 @@ async function uploadMedia() {
 	toast(`Завантажено в media/: ${n}`);
 }
 
+/** Видалити медіафайл: з медіатеки, а через serve.py — і з папки media/. */
+async function deleteMedia(id) {
+	const i = D.media.findIndex((x) => x.id === id);
+	if (i < 0) return;
+	const m = D.media[i];
+	const rel = String(m.src || "").replace(/^\.?\//, "");
+	const onDisk = Store.canWrite && /^media\/[^?#]+$/.test(rel) && !D.media.some((x) => x !== m && String(x.src || "").replace(/^\.?\//, "") === rel);
+	const warn = usedIn(m.src).includes("badge") ? "\n\nФайл ще використовується на сайті — ці зображення зникнуть." : "";
+	if (!confirm(onDisk ? `Видалити «${m.filename}» назавжди? Файл буде стерто з папки media/, це не можна скасувати.${warn}` : `Прибрати файл із медіатеки? Сам файл лишиться в папці media/${Store.canWrite ? "" : " (стерти його можна лише через serve.py)"}.${warn}`)) return;
+	if (onDisk) {
+		try {
+			const r = await fetch(API + rel.split("/").map(encodeURIComponent).join("/"), { method: "DELETE" });
+			const j = await r.json().catch(() => ({}));
+			if (!r.ok && r.status !== 404) throw new Error(j.error || `HTTP ${r.status}`);
+		} catch (e) {
+			return toast("Не вдалося видалити файл: " + e.message, true);
+		}
+	}
+	D.media.splice(i, 1);
+	Store.touch("base");
+	closeModal();
+	rerender();
+	toast(onDisk ? "Файл видалено з media/" : "Прибрано з медіатеки");
+}
+
 function openMediaDetail(id) {
 	const m = D.media.find((x) => x.id === id);
 	if (!m) return;
@@ -1997,7 +2089,7 @@ function openMediaDetail(id) {
 					<div class="field"><label>Альтернативний текст</label><input class="input input-sm" value="${esc(m.alt)}" placeholder="Опишіть зображення для незрячих читачів" ${bind(m, "alt")}></div>
 					<div class="field"><label>Підпис</label><textarea class="textarea" style="min-height:70px" ${bind(m, "caption")}>${esc(m.caption)}</textarea></div>
 					<dl class="dl"><dt>Файл</dt><dd class="mono">${esc(m.src)}</dd><dt>Тип</dt><dd>${esc(m.mime)}</dd><dt>Розмір</dt><dd>${size(m.size)}</dd><dt>Розміри</dt><dd>${m.width} × ${m.height}</dd><dt>Завантажено</dt><dd>${fmtLong(m.created)}</dd><dt>Де використано</dt><dd>${usedIn(m.src)}</dd></dl>
-					<div class="btn-row"><button class="btn btn-sm" data-act="copy-url" data-src="${esc(m.src)}">${ic("copy", "i-sm")} Копіювати URL</button><a class="btn btn-sm" href="${esc(m.src)}" download>${ic("download", "i-sm")} Завантажити</a><button class="btn btn-sm btn-danger" data-act="media-del" data-id="${m.id}">${ic("trash", "i-sm")} Прибрати</button></div>
+					<div class="btn-row"><button class="btn btn-sm" data-act="copy-url" data-src="${esc(m.src)}">${ic("copy", "i-sm")} Копіювати URL</button><a class="btn btn-sm" href="${esc(m.src)}" download>${ic("download", "i-sm")} Завантажити</a><button class="btn btn-sm btn-danger" data-act="media-del" data-id="${m.id}">${ic("trash", "i-sm")} ${Store.canWrite ? "Видалити" : "Прибрати"}</button></div>
 				</div></div></div>
 			<div class="modal-foot"><button class="btn btn-primary" data-act="close">Готово</button></div>
 		</div>`);
@@ -2161,6 +2253,26 @@ function previewSite(mode) {
 	</div>`;
 }
 const fontOptions = (first) => [first, "Системний без засічок", "Системний із засічками", "Гуманістичний (Segoe, Ubuntu, Calibri)", "Геометричний (Avenir, Montserrat)", "Заокруглений", "Класичний книжковий (Palatino)", "Перехідна антиква (Charter, Cambria)", "Моноширинний", "Власний font-family"].map((o) => `<option>${o}</option>`).join("");
+/** Готові набори шрифтів (системні, без завантаження) для меню. */
+const FONT_STACKS = {
+	sans: ["Системний без засічок", "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif"],
+	serif: ["Системний із засічками", "ui-serif, Georgia, 'Times New Roman', serif"],
+	humanist: ["Гуманістичний (Segoe, Ubuntu, Calibri)", "Seravek, 'Gill Sans Nova', Ubuntu, Calibri, 'DejaVu Sans', sans-serif"],
+	geometric: ["Геометричний (Avenir, Montserrat)", "Avenir, Montserrat, Corbel, 'URW Gothic', sans-serif"],
+	rounded: ["Заокруглений", "ui-rounded, 'Hiragino Maru Gothic ProN', Quicksand, Comfortaa, Manjari, 'Arial Rounded MT', Calibri, sans-serif"],
+	book: ["Класичний книжковий (Palatino)", "'Iowan Old Style', 'Palatino Linotype', 'URW Palladio L', P052, serif"],
+	transitional: ["Перехідна антиква (Charter, Cambria)", "Charter, 'Bitstream Charter', 'Sitka Text', Cambria, serif"],
+	mono: ["Моноширинний", "ui-monospace, 'Cascadia Code', 'Source Code Pro', Menlo, Consolas, 'DejaVu Sans Mono', monospace"],
+};
+/** Шрифт меню: власний font-family перекриває готовий набір. */
+const navFontFamily = (t = D.theme || {}) => (t.fontNavCustom || "").trim() || FONT_STACKS[t.fontNav]?.[1] || "";
+/** Оновити зразок «Шрифт меню» в редакторі теми. */
+function navSample() {
+	const el = document.getElementById("nav-sample");
+	if (!el) return;
+	const t = D.theme || {};
+	Object.assign(el.style, { fontFamily: navFontFamily(t) || "inherit", fontWeight: t.fontWeightNav || "", fontSize: (t.fontSizeNav || 14.5) + "px", textTransform: t.navUppercase ? "uppercase" : "", letterSpacing: t.navUppercase ? "0.06em" : "" });
+}
 const weightOpts = (cur) => [["", "За замовчуванням"], ["300", "300 — тонкий"], ["400", "400 — звичайний"], ["500", "500 — середній"], ["600", "600 — напівжирний"], ["700", "700 — жирний"]].map(([v, l]) => `<option value="${v}" ${String(cur || "") === v ? "selected" : ""}>${l}</option>`).join("");
 function fontBlock(title, sample, key, defFamily = "inherit") {
 	const ck = `font${key}Custom`;
@@ -2175,7 +2287,7 @@ function viewTheme() {
 	const t = D.theme;
 	const headers = [["glass", "Скляна плаваюча капсула (стандарт)", "Напівпрозора, прилипає зверху з відступом", ""], ["solid", "Суцільна смуга на всю ширину", "Біла смуга від краю до краю, з тінню", "full"], ["minimal", "Мінімальний, напівпрозорий з розмиттям", "Смуга на всю ширину, фон 50% прозорості з розмиттям, прилипає зверху", "full"], ["dark", "Темна капсула", "Капсула кольору темних панелей", "dark"]];
 	const footers = [["columns", "Колонки з великим логотипом (стандарт)", "Логотип, колонки меню і великий напис внизу"], ["simple", "Простий, в один рядок по центру", "Усе по центру, без заголовків колонок і великого напису"], ["panel", "Темна панель", "Заокруглена темна панель з відступом від країв"]];
-	const range = (key, label, def, min, max, step = 1) => `<div class="range-row"><span>${label}: ${t[key] ? t[key] + "px" : `за замовчуванням (${def}px)`}</span><input type="range" min="${min}" max="${max}" step="${step}" value="${t[key] || def}" ${bind(t, key, { after: (v, el) => (el.previousElementSibling.textContent = `${label}: ${v}px`) })}><button class="btn btn-ghost btn-sm" data-act="run" ${pick(() => (t[key] = 0))}>Скинути</button></div>`;
+	const range = (key, label, def, min, max, step = 1) => `<div class="range-row"><span>${label}: ${t[key] ? t[key] + "px" : `за замовчуванням (${def}px)`}</span><input type="range" min="${min}" max="${max}" step="${step}" value="${t[key] || def}" ${bind(t, key, { after: (v, el) => ((el.previousElementSibling.textContent = `${label}: ${v}px`), navSample()) })}><button class="btn btn-ghost btn-sm" data-act="run" ${pick(() => (t[key] = 0))}>Скинути</button></div>`;
 	const opts = (key, list) => list.map(([v, l]) => `<option value="${v}" ${(t[key] || "") === v ? "selected" : ""}>${l}</option>`).join("");
 	return `<div class="page" style="max-width:1400px">
 		<div class="page-head"><div><h1>Тема сайту</h1><p>Кольори, шрифти, форма, шапка й підвал. Значення накладаються на токени компонентів і потрапляють в експорт <span class="tag">theme.css</span>.</p></div>
@@ -2218,10 +2330,11 @@ function viewTheme() {
 
 				<h2 class="section-title">Шрифт меню</h2>
 				<p class="hint" style="margin:-6px 0 12px">Пункти меню в шапці та в мобільному меню. Порожні поля — як основний текст.</p>
-				<div class="panel"><div style="display:flex;gap:18px;margin-bottom:12px;font-size:14.5px"><span>Головна</span><span>Каталог</span><span>Доставка</span><span>Контакти</span></div>
-					<div class="two-col"><div class="field"><label>Шрифт</label><select class="select select-sm">${fontOptions("Як основний текст")}</select></div><div class="field"><label>Насиченість</label><select class="select select-sm" ${bind(t, "fontWeightNav")}>${weightOpts(t.fontWeightNav)}</select></div></div>
+				<div class="panel"><div id="nav-sample" style="display:flex;gap:18px;margin-bottom:12px;font-size:14.5px"><span>Головна</span><span>Каталог</span><span>Доставка</span><span>Контакти</span></div>
+					<div class="two-col"><div class="field"><label>Шрифт</label><select class="select select-sm" ${bind(t, "fontNav", { after: navSample })}><option value="">Як основний текст</option>${Object.entries(FONT_STACKS).map(([k, [l]]) => `<option value="${k}" ${t.fontNav === k ? "selected" : ""}>${l}</option>`).join("")}</select></div><div class="field"><label>Насиченість</label><select class="select select-sm" ${bind(t, "fontWeightNav", { after: navSample })}>${weightOpts(t.fontWeightNav)}</select></div></div>
+					<input class="input input-sm mono-input" style="margin-bottom:4px" placeholder="Власний font-family, напр. 'Manrope', sans-serif" value="${esc(t.fontNavCustom)}" ${bind(t, "fontNavCustom", { after: navSample })}><div class="hint" style="margin-bottom:12px">Перекриває вибір вище. Вебшрифт підключіть у «Посилання на вебшрифти».</div>
 					<div style="margin-bottom:12px">${range("fontSizeNav", "Розмір", 14.5, 12, 18, 0.5)}</div>
-					<div class="check-row">${sw(t.navUppercase, bind(t, "navUppercase"))} <div><b style="font-weight:500">Великі літери</b><div class="hint" style="margin:0">ПУНКТИ МЕНЮ ВЕЛИКИМИ ЛІТЕРАМИ з невеликою розрядкою.</div></div></div></div>
+					<div class="check-row">${sw(t.navUppercase, bind(t, "navUppercase", { after: navSample }))} <div><b style="font-weight:500">Великі літери</b><div class="hint" style="margin:0">ПУНКТИ МЕНЮ ВЕЛИКИМИ ЛІТЕРАМИ з невеликою розрядкою.</div></div></div></div>
 
 				<h2 class="section-title">Форма і відступи</h2>
 				<div class="panel"><div class="two-col">
@@ -2253,7 +2366,6 @@ async function importTheme() {
 	}
 }
 
-/* ================= Плагіни ================= */
 /* ================= Налаштування ================= */
 const SETTINGS = [
 	["Сайт", [["general", "globe", "Загальні", "Ідентичність сайту, логотип, favicon та налаштування читання"], ["social", "share", "Соціальні посилання", "Посилання на профілі в соцмережах"]]],
@@ -2494,7 +2606,7 @@ function viewSettingsPage(id) {
 			<div class="panel"><h3>Ідентичність сайту</h3>
 				<div class="field"><label>Назва сайту</label><input class="input" value="${esc(D.site.title)}" ${bind(D.site, "title")}><div class="hint">Назва вашого сайту, що використовується в заголовку та метаданих</div></div>
 				<div class="field"><label>Слоган</label><input class="input" value="${esc(D.site.tagline)}" ${bind(D.site, "tagline")}><div class="hint">Короткий опис вашого сайту</div></div>
-				<div class="field"><label>URL сайту</label><input class="input mono-input" placeholder="https://shop.example.com" value="${esc(D.site.url)}" ${bind(D.site, "url")}><div class="hint">Публічна адреса для посилань у листах і плагінах, карт сайту та абсолютних URL у метаданих</div></div>
+				<div class="field"><label>URL сайту</label><input class="input mono-input" placeholder="https://shop.example.com" value="${esc(D.site.url)}" ${bind(D.site, "url")}><div class="hint">Публічна адреса сайту: для sitemap.xml, canonical і абсолютних URL у метаданих</div></div>
 				<div class="two-col"><div class="field"><label>Логотип</label><div class="btn-row"><div class="logo-box">${D.site.logo ? `<img src="${esc(D.site.logo)}" alt="">` : ""}</div><div style="display:grid;gap:6px"><button class="btn btn-sm" data-act="media-picker" ${pick((src) => (D.site.logo = src))}>Змінити логотип</button><button class="btn btn-sm btn-danger" data-act="run" ${pick(() => (D.site.logo = null))}>Видалити</button></div></div></div>
 				<div class="field"><label>Favicon</label><div class="btn-row"><div class="logo-box" style="width:56px;height:56px">${D.site.favicon || D.site.logo ? `<img src="${esc(D.site.favicon || D.site.logo)}" alt="">` : ""}</div><div style="display:grid;gap:6px"><button class="btn btn-sm" data-act="media-picker" ${pick((src) => (D.site.favicon = src))}>Змінити favicon</button><button class="btn btn-sm btn-danger" data-act="run" ${pick(() => (D.site.favicon = null))}>Видалити</button></div></div></div></div>
 			</div>
@@ -2578,11 +2690,11 @@ function render() {
 	let title = "Панель керування";
 	if (!p.length) html = viewDashboard();
 	else if (p[0] === "content" && p[2]) { html = viewEditor(p[1], p[2]); title = `Редагування: ${COL[p[1]]?.singular || ""}`; }
-	else if (p[0] === "content") { html = viewList(p[1]); title = COL[p[1]]?.label || title; if (S.pageSlug !== p[1]) { S.pageSlug = p[1]; S.page = 1; } after = applyList; }
+	else if (p[0] === "content") { if (S.pageSlug !== p[1]) { S.pageSlug = p[1]; S.page = 1; S.listQ = S.listStatus = S.listSort = ""; } html = viewList(p[1]); title = COL[p[1]]?.label || title; after = applyList; }
 	else if (p[0] === "media") { html = viewMedia(); title = "Медіа"; }
 	else if (p[0] === "menus" && p[1]) { html = viewMenu(p[1]); title = "Редагувати меню"; }
 	else if (p[0] === "menus") { html = viewMenus(); title = "Меню & Футер"; }
-	else if (p[0] === "theme") { html = viewTheme(); title = "Тема сайту"; }
+	else if (p[0] === "theme") { html = viewTheme(); title = "Тема сайту"; after = navSample; }
 	else if (p[0] === "components") { html = viewComponents(); title = "Компоненти"; after = () => mountComponents(p.slice(1)); }
 	else if (p[0] === "export") { html = viewExport(); title = "Експорт"; }
 	else if (p[0] === "settings" && p[1]) { html = viewSettingsPage(p[1]); title = "Налаштування"; after = readingExample; }
@@ -2668,7 +2780,7 @@ document.addEventListener("click", (e) => {
 				if (k < 0 || k >= live2.length) { toast(op === "up" ? "Це вже перший запис" : "Це вже останній запис"); break; }
 				moveItem(arr, it, live2[k], op === "down");
 			}
-			if (op === "dup") arr.splice(i, 0, { ...structuredClone(it), id: uid(), slug: uniqueSlug(arr, `${it.slug}-copy`), title: `${it.title} (копія)`, status: "draft", updated: nowISO(), published: null });
+			if (op === "dup") arr.splice(i, 0, { ...structuredClone(it), id: uid(), slug: uniqueSlug(arr, `${it.slug}-copy`), title: `${it.title} (копія)`, status: "draft", created: nowISO(), updated: nowISO(), published: null });
 			if (op === "trash") it.deleted = nowISO();
 			if (op === "restore") it.deleted = null;
 			if (op === "purge") arr.splice(i, 1);
@@ -2694,6 +2806,13 @@ document.addEventListener("click", (e) => {
 			applyList();
 			break;
 		}
+		case "bulk":
+			bulkOp(el.dataset.col, el.dataset.op);
+			break;
+		case "bulk-clear":
+			document.querySelectorAll('[data-act-input^="bulk-"]').forEach((c) => (c.checked = false));
+			bulkSync();
+			break;
 		case "list-tab":
 			S.listTab = el.dataset.tab;
 			S.page = 1;
@@ -2822,16 +2941,9 @@ document.addEventListener("click", (e) => {
 			m ? openMediaDetail(m.id) : toast("Цього файлу немає в медіатеці", true);
 			break;
 		}
-		case "media-del": {
-			const i = D.media.findIndex((x) => x.id === el.dataset.id);
-			if (i < 0 || !confirm("Прибрати файл із медіатеки? Сам файл лишиться в папці media/.")) break;
-			D.media.splice(i, 1);
-			Store.touch("base");
-			closeModal();
-			rerender();
-			toast("Прибрано з медіатеки");
+		case "media-del":
+			deleteMedia(el.dataset.id);
 			break;
-		}
 		case "copy-url": {
 			const u = new URL(el.dataset.src, location.href).href;
 			(navigator.clipboard?.writeText(u) || Promise.reject()).then(() => toast("URL скопійовано"), () => prompt("Скопіюйте URL:", u));
@@ -2950,7 +3062,7 @@ document.addEventListener("click", (e) => {
 			const now = nowISO();
 			delete item.isNew;
 			delete item._manualSlug;
-			Object.assign(item, { id: uid(), slug: item.slug || slugify(item.title) || uid().toLowerCase(), status, updated: now, published: status === "published" ? now : null, deleted: null });
+			Object.assign(item, { id: uid(), slug: item.slug || slugify(item.title) || uid().toLowerCase(), status, created: now, updated: now, published: status === "published" ? now : null, deleted: null });
 			itemsOf(slug).unshift(item);
 			S.draft = null;
 			Store.touch("base");
@@ -3058,7 +3170,10 @@ document.addEventListener("input", (e) => {
 		}
 	}
 	const act = el.dataset?.actInput;
-	if (act === "filter-rows" || act === "filter-status") { S.page = 1; applyList(); }
+	if (act === "filter-rows" || act === "filter-status") { S[act === "filter-rows" ? "listQ" : "listStatus"] = el.value; S.page = 1; applyList(); }
+	if (act === "list-sort") { S.listSort = el.value; S.page = 1; rerender(); }
+	if (act === "bulk-all") { document.querySelectorAll('tr[data-row]:not([hidden]) [data-act-input="bulk-one"]').forEach((c) => (c.checked = el.checked)); bulkSync(); }
+	if (act === "bulk-one") bulkSync();
 	if (act === "pg-size") { S.pageSize = +el.value; S.page = 1; applyList(); }
 	if (act === "pg-page") { S.page = +el.value; applyList(); }
 	if (act === "filter-blocks") {
@@ -3247,6 +3362,10 @@ function themeDecls() {
 	if (t.fontWeightHeading) out["--font-weight-heading"] = t.fontWeightHeading;
 	if (t.fontWeightDisplay) out["--font-weight-display"] = t.fontWeightDisplay;
 	if (t.fontSizeBase) out["--font-size-base"] = t.fontSizeBase + "px";
+	if (navFontFamily(t)) out["--font-nav"] = navFontFamily(t);
+	if (t.fontWeightNav) out["--font-weight-nav"] = t.fontWeightNav;
+	if (t.fontSizeNav) out["--font-size-nav"] = t.fontSizeNav + "px";
+	if (t.navUppercase) Object.assign(out, { "--nav-text-transform": "uppercase", "--nav-letter-spacing": "0.06em" });
 	if (t.wideWidth) out["--wide-width"] = t.wideWidth + "px";
 	if (SPACE[t.sectionSpace]) out["--section-space"] = SPACE[t.sectionSpace];
 	if (RADIUS[t.radius]) ["--radius", "--radius-lg", "--radius-xl", "--radius-media", "--radius-sheet"].forEach((p, i) => (out[p] = RADIUS[t.radius][i] + "px"));
