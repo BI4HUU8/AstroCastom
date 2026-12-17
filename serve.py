@@ -26,9 +26,10 @@ ADMIN_API = "/__admin/"
 SAVE_FILES = {"base.json", "components.json"}
 EXPORTS = ROOT / "exports"
 MEDIA = ROOT / "media"
-EXPORT_EXT = {".css", ".html", ".json", ".js", ".txt", ".md", ".svg", ".xml",
+EXPORT_EXT = {".css", ".html", ".json", ".js", ".txt", ".md", ".svg", ".xml", ".webmanifest",
               ".png", ".jpg", ".jpeg", ".webp", ".gif", ".avif", ".ico", ".woff", ".woff2"}  # картинки — копія media/ для сайту
 MEDIA_EXT = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".avif", ".svg"}
+EXPORT_NAMES = {"_redirects"}  # файли без розширення, які можна писати в exports/
 KEEP_IN_EXPORTS = {"README.md", ".gitkeep"}
 MAX_BODY = 64 * 1024 * 1024
 
@@ -41,7 +42,7 @@ def safe_join(base, rel, exts):
     target = base.joinpath(*parts)
     if base.resolve() not in target.resolve().parents:
         raise ValueError("недопустимий шлях")
-    if target.suffix.lower() not in exts:
+    if target.suffix.lower() not in exts and not (base == EXPORTS and target.name in EXPORT_NAMES):
         raise ValueError(f"тип файлу {target.suffix or '(без розширення)'} не дозволено")
     return target
 

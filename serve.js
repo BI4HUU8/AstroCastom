@@ -41,9 +41,10 @@ const ADMIN_API = '/__admin/';
 const SAVE_FILES = new Set(['base.json', 'components.json']);
 const EXPORTS = path.join(ROOT, 'exports');
 const MEDIA = path.join(ROOT, 'media');
-const EXPORT_EXT = new Set(['.css', '.html', '.json', '.js', '.txt', '.md', '.svg', '.xml',
+const EXPORT_EXT = new Set(['.css', '.html', '.json', '.js', '.txt', '.md', '.svg', '.xml', '.webmanifest',
   '.png', '.jpg', '.jpeg', '.webp', '.gif', '.avif', '.ico', '.woff', '.woff2']); // картинки — копія media/ для сайту
 const MEDIA_EXT = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.avif', '.svg']);
+const EXPORT_NAMES = new Set(['_redirects']); // файли без розширення, які можна писати в exports/
 const KEEP_IN_EXPORTS = new Set(['README.md', '.gitkeep']);
 const MAX_BODY = 64 * 1024 * 1024;
 
@@ -52,7 +53,7 @@ function safeJoin(base, rel, exts) {
   if (!parts.length || parts.some((p) => p === '.' || p === '..' || p.startsWith('.'))) throw new Error('недопустимий шлях');
   const target = path.join(base, ...parts);
   if (!target.startsWith(base + path.sep)) throw new Error('недопустимий шлях');
-  if (!exts.has(path.extname(target).toLowerCase())) throw new Error(`тип файлу ${path.extname(target) || '(без розширення)'} не дозволено`);
+  if (!exts.has(path.extname(target).toLowerCase()) && !(base === EXPORTS && EXPORT_NAMES.has(path.basename(target)))) throw new Error(`тип файлу ${path.extname(target) || '(без розширення)'} не дозволено`);
   return target;
 }
 

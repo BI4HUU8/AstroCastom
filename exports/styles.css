@@ -704,11 +704,34 @@ a.pill--raised:hover { box-shadow: var(--shadow-card-hover); } }
   .product-back { font-size: var(--fs-sm, 14px); }
   .product-info { gap: 16px; }
   .product-price { font-size: 1.35em; }
+  .breadcrumbs { font-size: var(--fs-sm, 14px); margin-block-end: 12px; }
+  .breadcrumbs ol { display: flex; flex-wrap: wrap; gap: 4px 8px; list-style: none; margin: 0; padding: 0; opacity: .8; }
+  .breadcrumbs li + li::before { content: "›"; margin-inline-end: 8px; opacity: .6; }
+  .breadcrumbs a { text-decoration: none; }
+  .breadcrumbs a:hover { text-decoration: underline; }
+  .product-specs { display: grid; gap: 6px; margin: 0; }
+  .product-specs > div { display: flex; gap: 12px; }
+  .product-specs dt { min-width: 120px; opacity: .65; }
+  .product-specs dd { margin: 0; }
+  .product-compat ul { margin: 6px 0 0; padding-inline-start: 20px; }
+  .product-faq { margin-block-start: 32px; display: grid; gap: 8px; }
+  .product-faq details { border: 1px solid color-mix(in srgb, currentColor 18%, transparent); border-radius: 10px; padding: 12px 16px; }
+  .product-faq summary { cursor: pointer; font-weight: 600; }
+  .product-faq details p { margin: 10px 0 0; }
   .product-thumbs { --cols: 5; --cols-md: 5; --cols-sm: 4; --gap: 10px; }
   .product-thumbs button { padding: 0; border: 0; cursor: pointer; width: 100%; }
   .html-block { display: block; width: 100%; min-height: 80px; border: 0; }
   .site-404 { text-align: center; }
   .site-404 .row { justify-content: center; }
+  .nav__item { position: relative; display: flex; align-items: center; padding-block: 14px; }
+  .nav__item--sub > a::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-inline-start: 8px; border-inline-end: 1.5px solid currentColor; border-block-end: 1.5px solid currentColor; transform: translateY(-2px) rotate(45deg); }
+  .nav__sub { position: absolute; inset-block-start: 100%; inset-inline-start: -14px; min-width: 210px; padding: 8px; display: none; flex-direction: column; gap: 2px; background: var(--color-surface); color: var(--color-text-secondary); border: 1px solid var(--color-border); border-radius: 16px; box-shadow: var(--shadow-glass); z-index: 20; }
+  .nav__item--sub:hover > .nav__sub, .nav__item--sub:focus-within > .nav__sub { display: flex; }
+  .nav__sub a { padding: 9px 12px; border-radius: 10px; white-space: nowrap; }
+  .nav__sub a:hover { background: var(--color-sunken); color: var(--color-text); }
+  .nav__panel-sub { display: grid; padding-inline-start: 14px; }
+  .nav__panel-sub a { min-height: 42px; color: var(--color-text-secondary); }
+  .footer__sub { display: grid; gap: 8px; margin-block-start: 8px; padding-inline-start: 12px; }
 }
 
 /* Тема сайту */

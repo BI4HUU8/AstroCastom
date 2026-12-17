@@ -13,7 +13,8 @@
    "titleSeparator": "—"
   },
   "orderApiUrl": "https://crm-public.be4huu.workers.dev/api/public/order",
-  "crmUrl": "https://crm.be4huu.workers.dev"
+  "crmUrl": "https://crm.be4huu.workers.dev",
+  "reading": {}
  },
  "collections": [
   {
@@ -3428,7 +3429,7 @@
    "sku": "320104BR1D",
    "price": 350,
    "compareAt": null,
-   "currency": "UAH",
+   "currency": "USD",
    "description": "Розборка Запчастини Nissan X-Trail T32 Qashqai j11 .\n\nВ продажі коробка передач на Нісан Ікстрейл Т32, або Нісан Кашкай Ж 11.\n\nЗнята з Nissan X-Trail T32 1.6 дизель.\n\nКоробка перемикає, шумів та вібрацій нема.\n\nКоробка продається в зборі.\n\nГарантія на встановлення.\n\nКаталожний номер 320104BR1D.\n\nВідправка Новою Поштою, або самовивоз.",
    "image": "media/m09.webp",
    "gallery": [],
@@ -3607,7 +3608,32 @@
   {
    "name": "footer_product",
    "label": "Покупцям",
-   "items": []
+   "items": [
+    {
+     "label": "Про нас",
+     "url": "/pro-nas",
+     "type": "page",
+     "classes": ""
+    },
+    {
+     "label": "Доставка і оплата",
+     "url": "/dostavka-i-oplata",
+     "type": "page",
+     "classes": ""
+    },
+    {
+     "label": "Договір публічної оферти",
+     "url": "/publichna-oferta",
+     "type": "page",
+     "classes": ""
+    },
+    {
+     "label": "Повернення товару",
+     "url": "/povernennya-tovaru",
+     "type": "page",
+     "classes": ""
+    }
+   ]
   },
   {
    "name": "primary",
@@ -3654,13 +3680,44 @@
      "url": "/shop/category/lexus-rx-es-is-gs",
      "type": "collection",
      "classes": ""
+    },
+    {
+     "label": "Range Rover Sport L320",
+     "url": "/shop/category/range-rover-sport-l320",
+     "type": "collection",
+     "classes": ""
+    },
+    {
+     "label": "Nissan X-Trail T31",
+     "url": "/shop/category/nissan-x-trail-t31",
+     "type": "collection",
+     "classes": ""
+    },
+    {
+     "label": "Nissan X-Trail T32 ROGUE",
+     "url": "/shop/category/Nissan-X-Trai-T32-ROGUE",
+     "type": "collection",
+     "classes": ""
+    },
+    {
+     "label": "Lexus RX 300/330/350/400",
+     "url": "/shop/category/lexus-rx-300-330-350-400",
+     "type": "collection",
+     "classes": ""
     }
    ]
   },
   {
    "name": "footer_support",
    "label": "Контакти",
-   "items": []
+   "items": [
+    {
+     "label": "Контакти",
+     "url": "/contact",
+     "type": "page",
+     "classes": ""
+    }
+   ]
   }
  ],
  "media": [
