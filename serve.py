@@ -19,7 +19,6 @@ from urllib.parse import unquote, urlparse
 ROOT = Path(__file__).resolve().parent
 PORT = int(os.environ.get("PORT", 4321))
 HOST = os.environ.get("HOST", "localhost")
-WATCH = ["src", "astro", "public"]
 
 # ---------- API адмінки ----------
 ADMIN_API = "/__admin/"
@@ -67,37 +66,6 @@ def list_exports():
 def data_mtimes():
     """Час зміни base.json і components.json: адмінка за ним помічає правки з іншої вкладки чи редактора."""
     return {n: int((ROOT / n).stat().st_mtime * 1000) for n in SAVE_FILES if (ROOT / n).exists()}
-
-
-changes = {"n": 0, "file": ""}
-cond = threading.Condition()
-
-
-def snapshot():
-    out = {}
-    for d in WATCH:
-        for p in (ROOT / d).rglob("*") if (ROOT / d).exists() else []:
-            if p.is_file():
-                out[p] = p.stat().st_mtime
-    for p in ROOT.glob("*"):
-        if p.is_file() and p.suffix in (".js", ".html", ".webmanifest"):
-            out[p] = p.stat().st_mtime
-    return out
-
-
-def watcher():
-    prev = snapshot()
-    while True:
-        time.sleep(0.3)
-        cur = snapshot()
-        changed = [p for p in cur if prev.get(p) != cur[p]] + [p for p in prev if p not in cur]
-        prev = cur
-        if changed:
-            with cond:
-                changes["n"] += 1
-                changes["file"] = "/" + changed[0].relative_to(ROOT).as_posix()
-                cond.notify_all()
-            print(f"  ↻ {changes['file']}")
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -208,37 +176,17 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def do_GET(self):
         path = self.path.split("?", 1)[0]
-        if path == "/__astro/events":
-            return self.events()
+        if path in ("/", "/index.html"):
+            self.send_response(302)
+            self.send_header("Location", "/admin.html")
+            self.end_headers()
+            return
         if path == ADMIN_API + "status":
             return self.reply_json(200, {"ok": True, "server": "serve.py", "write": self.may_write(), "exports": list_exports(), "files": data_mtimes()})
         rel = Path(self.translate_path(path))
         if any(part.startswith(".") or part == "node_modules" for part in rel.relative_to(ROOT).parts):
             return self.send_error(403)
-        if not rel.exists() and not Path(path).suffix:
-            self.path = "/index.html"
         return super().do_GET()
-
-    def events(self):
-        self.send_response(200)
-        self.send_header("Content-Type", "text/event-stream")
-        self.end_headers()
-        seen = changes["n"]
-        try:
-            self.wfile.write(b"retry: 1000\n\n")
-            self.wfile.flush()
-            while True:
-                with cond:
-                    cond.wait(timeout=20)
-                    n, f = changes["n"], changes["file"]
-                if n != seen:
-                    seen = n
-                    self.wfile.write(f"event: change\ndata: {json.dumps({'file': f})}\n\n".encode())
-                else:
-                    self.wfile.write(b": ping\n\n")
-                self.wfile.flush()
-        except (BrokenPipeError, ConnectionResetError):
-            pass
 
 
 class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
@@ -247,6 +195,5 @@ class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
 
 
 if __name__ == "__main__":
-    threading.Thread(target=watcher, daemon=True).start()
-    print(f"\n  🚀 AstroCastom  →  http://{HOST}:{PORT}/\n")
+    print(f"\n  🚀 AstroCastom  →  http://{HOST}:{PORT}/admin.html\n")
     Server((HOST, PORT), Handler).serve_forever()

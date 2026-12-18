@@ -21,7 +21,6 @@ const MIME = {
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
   '.webmanifest': 'application/manifest+json; charset=utf-8',
-  '.astro': 'text/plain; charset=utf-8',
   '.md': 'text/markdown; charset=utf-8',
   '.txt': 'text/plain; charset=utf-8',
   '.svg': 'image/svg+xml',
@@ -161,8 +160,6 @@ function adminApi(req, res, url) {
   });
 }
 
-const clients = new Set();
-
 function send(res, file, status = 200) {
   res.writeHead(status, {
     'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream',
@@ -176,11 +173,8 @@ const server = http.createServer((req, res) => {
 
   if (url.pathname.startsWith(ADMIN_API)) return adminApi(req, res, url);
 
-  if (url.pathname === '/__astro/events') {
-    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
-    res.write('retry: 1000\n\n');
-    clients.add(res);
-    req.on('close', () => clients.delete(res));
+  if (url.pathname === '/' || url.pathname === '/index.html') {
+    res.writeHead(302, { Location: '/admin.html' }).end();
     return;
   }
 
@@ -200,32 +194,10 @@ const server = http.createServer((req, res) => {
   fs.stat(file, (err, stat) => {
     if (!err && stat.isFile()) return send(res, file);
     if (!err && stat.isDirectory() && fs.existsSync(path.join(file, 'index.html'))) return send(res, path.join(file, 'index.html'));
-    // SPA-фолбек: шляхи без розширення → оболонка застосунку
-    if (!path.extname(rel)) return send(res, path.join(ROOT, 'index.html'));
     res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }).end('404');
   });
 });
 
-let timer;
-function notify(file) {
-  clearTimeout(timer);
-  timer = setTimeout(() => {
-    const data = `event: change\ndata: ${JSON.stringify({ file: '/' + file.split(path.sep).join('/') })}\n\n`;
-    for (const c of clients) c.write(data);
-    console.log(`  ↻ ${file}`);
-  }, 40);
-}
-
-for (const dir of ['src', 'astro', 'public']) {
-  const abs = path.join(ROOT, dir);
-  if (fs.existsSync(abs)) fs.watch(abs, { recursive: true }, (_, f) => f && notify(path.join(dir, f)));
-}
-fs.watch(ROOT, (_, f) => f && /\.(js|html|webmanifest)$/.test(f) && notify(f));
-
-setInterval(() => {
-  for (const c of clients) c.write(': ping\n\n');
-}, 25000);
-
 server.listen(PORT, HOST, () => {
-  console.log(`\n  🚀 AstroCastom  →  http://${HOST}:${PORT}/\n`);
+  console.log(`\n  🚀 AstroCastom  →  http://${HOST}:${PORT}/admin.html\n`);
 });

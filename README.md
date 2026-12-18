@@ -1,16 +1,16 @@
-# AstroCastom: Astro як нативний веб-застосунок
+# AstroCastom: адмінка інтернет-магазину
 
-Компоненти пишуться звичайним синтаксисом `.astro`, а компілює й рендерить їх рантайм **на чистому JS прямо в браузері**. Тут немає Node, Vite, збірки чи сервера рендерингу. Сервер тільки віддає статичні файли. Сайт працює як PWA: його можна встановити, він працює офлайн, а сторінки змінюються без перезавантаження.
+Одна сторінка `admin.html` без залежностей і збірки керує сайтом-магазином та експортує готовий статичний сайт в `exports/`.
 
 ## Запуск
 
 ```bash
-node serve.js        # або: python3 serve.py
+python3 serve.py     # або: node serve.js
 ```
 
-Відкрийте http://localhost:4321. Зміни в `src/` підхоплюються одразу, без перезавантаження сторінки.
+Відкрийте http://localhost:4321/admin.html (корінь `/` перенаправляє туди). Сервер віддає статичні файли й дає API `/__admin/` для запису `base.json`, `components.json`, медіа та експорту.
 
-Для продакшну підійде будь-який статичний хостинг. Потрібен лише SPA-фолбек: шляхи без розширення мають віддавати `index.html` (`_redirects` на Netlify, `rewrites` на Vercel тощо). Після першого візиту цей фолбек робить і service worker.
+Експортований сайт підійде для будь-якого статичного хостингу.
 
 ## Адмінка
 
@@ -56,38 +56,11 @@ API сервера (`/__admin/`): `GET status`, `PUT save/base.json`, `PUT save/
 ## Структура
 
 ```
-index.html            оболонка застосунку (підключає рантайм)
-astro.config.js       конфіг: маршрути, prefetch, переходи, SW
-astro/compiler.js     компілятор .astro → JS (працює в браузері)
-astro/runtime.js      рендер, роутер, стилі, скрипти, dev-оновлення
-sw.js                 service worker (офлайн + SPA-фолбек)
-manifest.webmanifest  встановлення як застосунку
-src/pages/            сторінки (файлова маршрутизація)
-src/layouts/, src/components/, src/styles/, src/data/
-
+serve.py, serve.js    локальний сервер + API /__admin/
+icons/icon.svg        favicon адмінки
 admin.html            адмінка: вміст, магазин, медіа, меню, тема, компоненти, експорт
 base.json             дані сайту: сторінки, товари, категорії, замовлення, меню, медіа, тема
 components.json       блоки (HTML) і їхні стилі: токени, шари, медіазапити
 media/                картинки медіатеки
 exports/              готовий статичний сайт з адмінки (index.html, сторінки, shop/, styles.css, media/)
 ```
-
-## Що підтримується
-
-- **Фронтматер.** Звичайний JS з top-level `await`. Працюють `import` для `.astro`, `.js`, `.json`, `.css`, картинок і `?raw`, а також `Astro.props`, `Astro.params`, `Astro.url`, `Astro.slots`, `Astro.redirect()`, `Astro.cookies` та `import.meta.env`.
-- **Шаблон.** Вирази `{...}` з розміткою всередині (`items.map(i => <li>{i}</li>)`, `&&`, тернарники), `<Fragment>` / `<>`, атрибути-вирази, шаблонні рядки, `{...spread}`, `{shorthand}`, `class:list`, `set:html`, `set:text`, `style={{...}}`.
-- **Компоненти й слоти.** `<slot />`, іменовані слоти `slot="name"` з фолбеком, `<Fragment slot="…">`, `Astro.slots.has/render`.
-- **Стилі.** `<style>` діє лише на свій компонент, `:global()`, `is:global`, `is:inline`.
-- **Скрипти.** `<script>` виконується один раз (як з ClientRouter в Astro), `<script is:inline>` — щоразу разом зі сторінкою. Події `astro:page-load`, `astro:before-swap`, `astro:after-swap`.
-- **Маршрути.** `pages/about.astro` → `/about`, `[slug]`, `[...rest]`, `getStaticPaths()` з `props` і `paginate`, `404.astro`.
-- **Навігація.** Перехоплення посилань і GET-форм, prefetch при наведенні, View Transitions, `transition:name`, відновлення скролу, `navigate()` з `astro:transitions/client`.
-- **Віртуальні модулі.** `astro:transitions`, `astro:transitions/client`, `astro:assets` (`<Image>`).
-- **«Голі» імпорти** (`import x from 'lib'`) задаються через import map в `index.html`.
-
-Динамічні маршрути (`[slug]`) треба перелічити в `astro.config.js → routes`: браузер не вміє читати вміст папок. Статичні сторінки знаходяться й без цього списку.
-
-## Відмінності від Astro
-
-- Рендеринг відбувається в браузері, тож пошуковики бачать HTML тільки після виконання JS.
-- Не підтримуються TypeScript (крім `interface`/`type`, які просто вирізаються), `define:vars`, SCSS, Markdown-сторінки, content collections, інтеграції та фреймворкові острівці (`client:*` директиви ігноруються, бо все й так на клієнті).
-- POST-форми й API-ендпоінти неможливі без сервера.
