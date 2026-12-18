@@ -536,7 +536,7 @@ details.st > .body { padding: 0 10px 10px; }
 <script type="module">
 /* AstroCastom · адмін-панель в одному файлі.
  * Дані: base.json (вміст сайту) і components.json (блоки й стилі) поруч із цим файлом.
- * Запис на диск і експорт у exports/ — через API serve.py (python3 serve.py або node serve.js).
+ * Запис на диск і експорт у exports/ — через сховище: API serve.py, папку проєкту (File System Access) або GitHub.
  */
 
 /* ================= blocks-css: CSS-рантайм для components.json ================= */
@@ -779,33 +779,408 @@ class BlockStyles {
 /* ================= Дані: base.json + components.json =================
  * base.json        — вміст сайту: налаштування, сторінки, товари, категорії, меню, медіа, тема
  * components.json  — блоки (HTML) і їхні стилі (дерево CSS-правил)
- * Зміни одразу йдуть у модель; «Зберегти» пише файли на диск через API serve.py,
- * а без сервера — завантажує їх. Незбережене тримається в localStorage як чернетка.
+ * Зміни одразу йдуть у модель; «Зберегти» пише файли в сховище (див. нижче),
+ * а без нього — завантажує їх. Незбережене тримається в localStorage як чернетка.
  */
 const API = "/__admin/";
 const DRAFT_KEY = "admin:draft:v1";
 const FILES = { base: "base.json", comp: "components.json" };
 
+/* ================= Сховище: де живуть файли проєкту =================
+ * server — serve.py / serve.js (API /__admin/);
+ * folder — папка проєкту на диску через File System Access API (Chrome, Edge, Opera): сервер не потрібен;
+ * github — репозиторій GitHub через REST API (токен у localStorage): сервер не потрібен.
+ * Спільний інтерфейс: status(), read(rel) → Blob|null, put(path, body), putMany([[path, body]]), del(path), clearExports().
+ * Шлях put()/del() — як в API сервера: save/base.json, media/<ім'я>, export/<шлях> (частини через encodeURIComponent).
+ */
+const STORAGE_KEY = "admin:storage"; // auto | folder | github
+const storageMode = () => localStorage.getItem(STORAGE_KEY) || "auto";
+const EXPORT_KEEP = new Set(["README.md", ".gitkeep"]);
+const MEDIA_RE = /\.(png|jpe?g|webp|gif|avif|svg)$/i;
+const EXPORT_RE = /\.(css|html|json|js|txt|md|svg|xml|webmanifest|png|jpe?g|webp|gif|avif|ico|woff2?)$/i;
+const joinPath = (...p) => p.filter(Boolean).join("/").replace(/\/{2,}/g, "/").replace(/^\/|\/$/g, "");
+const encSeg = (p) => p.split("/").map(encodeURIComponent).join("/");
+const bodySize = (b) => (typeof b === "string" ? new TextEncoder().encode(b).length : b.size ?? b.byteLength ?? b.length ?? 0);
+const toBytes = async (b) => (typeof b === "string" ? new TextEncoder().encode(b) : b instanceof Blob ? new Uint8Array(await b.arrayBuffer()) : b instanceof Uint8Array ? b : new Uint8Array(b));
+
+/** Шлях API (save/…, media/…, export/…) → [вид, шлях від кореня проєкту]. Ті самі правила, що й у serve.py. */
+function apiPath(path) {
+	const [kind, ...rest] = String(path).split("/");
+	const parts = rest.filter(Boolean).map((p) => decodeURIComponent(p));
+	if (!parts.length || parts.some((p) => p === "." || p === ".." || p.startsWith(".") || p.includes("\\"))) throw new Error("недопустимий шлях");
+	const name = parts.join("/");
+	if (kind === "save" && Object.values(FILES).includes(name)) return [kind, name];
+	if (kind === "media" && parts.length === 1 && MEDIA_RE.test(name)) return [kind, "media/" + name];
+	if (kind === "export" && (EXPORT_RE.test(name) || parts.at(-1) === "_redirects")) return [kind, "exports/" + name];
+	throw new Error(`тип файлу не дозволено: ${name}`);
+}
+/** Медіа ніколи не перезаписується: m.png → m-2.png → m-3.png. */
+async function uniqueRel(rel, taken) {
+	const m = /^(.*?)(\.[^./]+)?$/.exec(rel);
+	let out = rel;
+	for (let i = 2; await taken(out); i++) out = `${m[1]}-${i}${m[2] || ""}`;
+	return out;
+}
+
+/** Мінімальне key-value в IndexedDB: тут живе дескриптор папки проєкту (localStorage його не вміщує). */
+const idbKV = {
+	db: null,
+	open() {
+		return (this.db ??= new Promise((res, rej) => {
+			const r = indexedDB.open("as-admin", 1);
+			r.onupgradeneeded = () => r.result.createObjectStore("kv");
+			r.onsuccess = () => res(r.result);
+			r.onerror = () => rej(r.error);
+		}));
+	},
+	async run(mode, fn) {
+		const db = await this.open();
+		return new Promise((res, rej) => {
+			const q = fn(db.transaction("kv", mode).objectStore("kv"));
+			q.onsuccess = () => res(q.result);
+			q.onerror = () => rej(q.error);
+		});
+	},
+	get: (k) => idbKV.run("readonly", (s) => s.get(k)).catch(() => null),
+	set: (k, v) => idbKV.run("readwrite", (s) => (v == null ? s.delete(k) : s.put(v, k))),
+};
+
+/* ---------- 1. Локальний сервер (serve.py / serve.js) ---------- */
+const ServerIO = {
+	kind: "server",
+	label: () => "serve.py",
+	async status() {
+		const r = await fetch(API + "status", { cache: "no-store" });
+		return r.ok && (r.headers.get("content-type") || "").includes("json") ? await r.json() : null;
+	},
+	async put(path, body, type = "text/plain; charset=utf-8") {
+		const r = await fetch(API + path, { method: "PUT", headers: { "Content-Type": type }, body });
+		const j = await r.json().catch(() => ({}));
+		if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+		return j;
+	},
+	async del(path) {
+		const r = await fetch(API + path, { method: "DELETE" });
+		const j = await r.json().catch(() => ({}));
+		if (!r.ok && r.status !== 404) throw new Error(j.error || `HTTP ${r.status}`);
+	},
+	async clearExports() {
+		const r = await fetch(API + "export", { method: "DELETE" });
+		const j = await r.json().catch(() => ({}));
+		if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+		return j.removed;
+	},
+};
+
+/* ---------- 2. Папка проєкту на диску (без сервера) ---------- */
+const FolderIO = {
+	kind: "folder",
+	root: null,
+	supported: () => typeof window.showDirectoryPicker === "function",
+	label() { return `папка «${this.root?.name || "?"}»`; },
+	/** Відкрити збережену папку. gesture — виклик із кліку (тоді браузер може спитати дозвіл). */
+	async open(gesture = false) {
+		const h = await idbKV.get("folder");
+		if (!h) return { missing: true };
+		let p = await h.queryPermission({ mode: "readwrite" });
+		if (p !== "granted" && gesture) p = await h.requestPermission({ mode: "readwrite" });
+		if (p !== "granted") return { name: h.name };
+		this.root = h;
+		return true;
+	},
+	/** Вибрати папку проєкту (з кліку). Повертає дескриптор; запам'ятовує його для наступних відкриттів. */
+	async pick() {
+		if (!this.supported()) throw new Error("Цей браузер не вміє працювати з папками на диску: потрібен Chrome, Edge або Opera. Або оберіть GitHub.");
+		const h = await window.showDirectoryPicker({ id: "astrocastom", mode: "readwrite" });
+		if ((await h.requestPermission({ mode: "readwrite" })) !== "granted") throw new Error("Без дозволу на запис папку не підключено");
+		this.root = h;
+		await idbKV.set("folder", h);
+		return h;
+	},
+	async dir(parts, create = false) {
+		let d = this.root;
+		for (const p of parts) d = await d.getDirectoryHandle(p, { create });
+		return d;
+	},
+	async read(rel) {
+		try {
+			const parts = rel.split("/").filter(Boolean);
+			const name = parts.pop();
+			return await (await (await this.dir(parts)).getFileHandle(name)).getFile();
+		} catch (e) {
+			if (e.name === "NotFoundError" || e.name === "TypeMismatchError" || e.name === "TypeError") return null;
+			throw e;
+		}
+	},
+	async write(rel, body) {
+		const parts = rel.split("/");
+		const name = parts.pop();
+		const fh = await (await this.dir(parts, true)).getFileHandle(name, { create: true });
+		const w = await fh.createWritable();
+		await w.write(body);
+		await w.close();
+	},
+	async walk(dir, prefix = "", out = []) {
+		for await (const [name, h] of dir.entries()) {
+			if (name.startsWith(".")) continue;
+			if (h.kind === "directory") await this.walk(h, prefix + name + "/", out);
+			else if (!EXPORT_KEEP.has(name)) {
+				const f = await h.getFile();
+				out.push({ path: prefix + name, size: f.size, mtime: f.lastModified });
+			}
+		}
+		return out;
+	},
+	async status() {
+		const files = {};
+		for (const n of Object.values(FILES)) {
+			const f = await this.read(n);
+			if (f) files[n] = f.lastModified;
+		}
+		let exports = [];
+		try { exports = (await this.walk(await this.dir(["exports"]))).sort((a, b) => a.path.localeCompare(b.path)); } catch {}
+		return { ok: true, server: "folder", write: true, exports, files };
+	},
+	async put(path, body) {
+		let [kind, rel] = apiPath(path);
+		if (kind === "save") JSON.parse(typeof body === "string" ? body : await new Blob([body]).text());
+		if (kind === "media") rel = await uniqueRel(rel, async (r) => !!(await this.read(r)));
+		await this.write(rel, body);
+		return { ok: true, path: rel, size: bodySize(body) };
+	},
+	async del(path) {
+		const parts = apiPath(path)[1].split("/");
+		const name = parts.pop();
+		try {
+			await (await this.dir(parts)).removeEntry(name);
+		} catch (e) {
+			if (e.name !== "NotFoundError") throw e;
+		}
+	},
+	async clearExports() {
+		let d, n = 0;
+		try { d = await this.dir(["exports"]); } catch { return 0; }
+		const names = [];
+		for await (const [name] of d.entries()) if (!EXPORT_KEEP.has(name) && !name.startsWith(".")) names.push(name);
+		for (const name of names) { await d.removeEntry(name, { recursive: true }); n++; }
+		return n;
+	},
+};
+
+/* ---------- 3. GitHub: REST API (Git Data) ----------
+ * Токен живе лише в localStorage цього браузера, у base.json не потрапляє.
+ * Налаштування репозиторію — теж у localStorage (вони потрібні ще до того, як прочитано base.json). */
+const GH_TOKEN = "admin:github:token";
+const GH_CFG = "admin:github";
+const GH = {
+	cfg: (() => { try { return JSON.parse(localStorage.getItem(GH_CFG) || "{}") || {}; } catch { return {}; } })(),
+	auth: {
+		get token() { return localStorage.getItem(GH_TOKEN) || ""; },
+		set token(v) { v = String(v || "").trim(); v ? localStorage.setItem(GH_TOKEN, v) : localStorage.removeItem(GH_TOKEN); },
+	},
+	saveCfg() { localStorage.setItem(GH_CFG, JSON.stringify(GH.cfg)); },
+	get repo() { return String(this.cfg.repo || "").trim().replace(/^https?:\/\/github\.com\//i, "").replace(/\.git$|\/$/g, ""); },
+	get branch() { return String(this.cfg.branch || "").trim() || "main"; },
+	get dir() { return joinPath(String(this.cfg.dir || "").trim()); },
+	get siteBranch() { return String(this.cfg.siteBranch || "").trim() || "gh-pages"; },
+	get siteDir() { return joinPath(String(this.cfg.siteDir || "").trim()); },
+	ready() { return !!this.auth.token && /^[\w.-]+\/[\w.-]+$/.test(this.repo); },
+	async api(path, o = {}) {
+		if (!this.ready()) throw new Error("GitHub не налаштовано: вкажіть токен і репозиторій у Налаштування → Сховище і GitHub");
+		const r = await fetch("https://api.github.com" + path.replace("{repo}", "repos/" + this.repo), {
+			method: o.method || "GET",
+			cache: "no-store",
+			headers: { Accept: "application/vnd.github+json", Authorization: `Bearer ${this.auth.token}`, "X-GitHub-Api-Version": "2022-11-28", ...(o.body ? { "Content-Type": "application/json" } : {}), ...o.headers },
+			body: o.body ? JSON.stringify(o.body) : undefined,
+		});
+		if (!r.ok) {
+			const j = await r.json().catch(() => ({}));
+			const why = { 401: "токен недійсний або прострочений", 403: "немає прав (токену потрібен доступ Contents: Read and write)", 404: "не знайдено (перевірте назву репозиторію й доступ токена до нього)", 409: "репозиторій порожній або конфлікт", 422: "GitHub відхилив запит" }[r.status];
+			throw Object.assign(new Error(`GitHub ${r.status}: ${why || j.message || r.statusText}${why && j.message ? ` (${j.message})` : ""}`), { status: r.status });
+		}
+		return o.raw ? r : r.status === 204 ? null : r.json();
+	},
+	/** Останній коміт гілки: { commit, tree } · null, якщо гілки немає · { empty: true } для порожнього репозиторію. */
+	async head(branch) {
+		try {
+			const ref = await this.api(`/{repo}/git/ref/heads/${encSeg(branch)}`);
+			const c = await this.api(`/{repo}/git/commits/${ref.object.sha}`);
+			return { commit: ref.object.sha, tree: c.tree.sha };
+		} catch (e) {
+			if (e.status === 404) return null;
+			if (e.status === 409) return { empty: true };
+			throw e;
+		}
+	},
+	async files(treeSha) {
+		const t = await this.api(`/{repo}/git/trees/${treeSha}?recursive=1`);
+		if (t.truncated) console.warn("GitHub: дерево репозиторію обрізано (забагато файлів)");
+		return t.tree.filter((x) => x.type === "blob");
+	},
+	async read(branch, path) {
+		try {
+			const r = await this.api(`/{repo}/contents/${encSeg(path)}?ref=${encodeURIComponent(branch)}`, { raw: true, headers: { Accept: "application/vnd.github.raw+json" } });
+			return await r.blob();
+		} catch (e) {
+			if (e.status === 404) return null;
+			throw e;
+		}
+	},
+	/** SHA-1 git-об'єкта blob: однакові файли не завантажуються вдруге. */
+	async blobSha(bytes) {
+		if (!crypto.subtle) return null;
+		const head = new TextEncoder().encode(`blob ${bytes.length}\0`);
+		const all = new Uint8Array(head.length + bytes.length);
+		all.set(head);
+		all.set(bytes, head.length);
+		return [...new Uint8Array(await crypto.subtle.digest("SHA-1", all))].map((b) => b.toString(16).padStart(2, "0")).join("");
+	},
+	b64(bytes) {
+		let s = "";
+		for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+		return btoa(s);
+	},
+	/**
+	 * Один коміт з багатьох файлів.
+	 * files: [[шлях від prefix, тіло]] · deletes: [шлях від prefix] · mirror: видалити в prefix усе, чого немає у files (крім keep(шлях)).
+	 * confirm({ changed, deleted }) → false скасовує коміт до того, як щось записано.
+	 */
+	async commit({ branch, prefix = "", files = [], deletes = [], mirror = false, keep = () => false, message, confirm: ok, progress }) {
+		let head = await this.head(branch);
+		if (head?.empty) { // Git Data API не працює з порожнім репозиторієм: спершу README через Contents API
+			await this.api(`/{repo}/contents/README.md`, { method: "PUT", body: { message: "Initial commit", content: this.b64(new TextEncoder().encode(`# ${this.repo.split("/")[1]}\n`)), branch } });
+			head = await this.head(branch);
+		}
+		const existing = head ? await this.files(head.tree) : [];
+		const old = new Map(existing.map((x) => [x.path, x.sha]));
+		const pre = prefix ? prefix + "/" : "";
+		const want = new Set(), todo = [];
+		for (const [p, body] of files) {
+			const path = joinPath(prefix, p);
+			want.add(path);
+			const bytes = await toBytes(body);
+			const sha = await this.blobSha(bytes);
+			if (!sha || old.get(path) !== sha) todo.push({ path, bytes });
+		}
+		const del = new Set(deletes.map((p) => joinPath(prefix, p)).filter((p) => old.has(p)));
+		if (mirror) for (const x of existing) if (x.path.startsWith(pre) && !want.has(x.path) && !keep(x.path.slice(pre.length))) del.add(x.path);
+		for (const p of PROTECTED) if (del.has(joinPath(prefix, p)) && !deletes.includes(p)) del.delete(joinPath(prefix, p));
+		const plan = { changed: todo.map((t) => t.path), deleted: [...del] };
+		if (!todo.length && !del.size) return { ...plan, commit: null };
+		if (ok && !(await ok(plan))) return { ...plan, cancelled: true };
+		const tree = [];
+		let done = 0;
+		const queue = [...todo];
+		await Promise.all(Array.from({ length: Math.min(4, queue.length) }, async () => {
+			for (let t; (t = queue.shift()); ) {
+				const b = await this.api(`/{repo}/git/blobs`, { method: "POST", body: { content: this.b64(t.bytes), encoding: "base64" } });
+				tree.push({ path: t.path, mode: "100644", type: "blob", sha: b.sha });
+				progress?.(++done, todo.length);
+			}
+		}));
+		for (const p of del) tree.push({ path: p, mode: "100644", type: "blob", sha: null });
+		const t = await this.api(`/{repo}/git/trees`, { method: "POST", body: head ? { base_tree: head.tree, tree } : { tree } });
+		const c = await this.api(`/{repo}/git/commits`, { method: "POST", body: { message: message || "Адмінка: оновлення", tree: t.sha, parents: head ? [head.commit] : [] } });
+		if (head) await this.api(`/{repo}/git/refs/heads/${encSeg(branch)}`, { method: "PATCH", body: { sha: c.sha } });
+		else await this.api(`/{repo}/git/refs`, { method: "POST", body: { ref: "refs/heads/" + branch, sha: c.sha } });
+		return { ...plan, commit: c.sha, url: `https://github.com/${this.repo}/commit/${c.sha}` };
+	},
+};
+/** Файли проєкту, які публікація сайту з mirror ніколи не видаляє. */
+const PROTECTED = ["base.json", "components.json", "admin.html", "compon.js", "serve.py", "serve.js", "README.md", "CNAME", "LICENSE"];
+
+const GitHubIO = {
+	kind: "github",
+	tree: null, // Map шлях → { sha, size } з останнього status()
+	label: () => `GitHub ${GH.repo}`,
+	p: (rel) => joinPath(GH.dir, rel),
+	async refresh() {
+		const h = await GH.head(GH.branch);
+		this.tree = new Map(h && !h.empty ? (await GH.files(h.tree)).map((x) => [x.path, x]) : []);
+	},
+	async status() {
+		await this.refresh();
+		const files = {};
+		for (const n of Object.values(FILES)) if (this.tree.has(this.p(n))) files[n] = this.tree.get(this.p(n)).sha;
+		const pre = this.p("exports") + "/";
+		const exports = [...this.tree.values()].filter((x) => x.path.startsWith(pre) && !EXPORT_KEEP.has(x.path.split("/").pop())).map((x) => ({ path: x.path.slice(pre.length), size: x.size, mtime: 0 }));
+		return { ok: true, server: "github", write: true, exports, files };
+	},
+	read(rel) { return GH.read(GH.branch, this.p(rel)); },
+	async putMany(list, message) {
+		if (!this.tree) await this.refresh();
+		const taken = new Set(), files = [];
+		for (const [path, body] of list) {
+			let [kind, rel] = apiPath(path);
+			if (kind === "media") rel = await uniqueRel(rel, (r) => this.tree.has(this.p(r)) || taken.has(r));
+			if (kind === "save") JSON.parse(typeof body === "string" ? body : await new Blob([body]).text());
+			taken.add(rel);
+			files.push([rel, body]);
+		}
+		await GH.commit({ branch: GH.branch, prefix: GH.dir, files, message: message || `Адмінка: ${files.map(([r]) => r).join(", ").slice(0, 120)}` });
+		await this.refresh();
+		return files.map(([rel, body]) => ({ ok: true, path: rel, size: bodySize(body) }));
+	},
+	async put(path, body) { return (await this.putMany([[path, body]]))[0]; },
+	async del(path) {
+		const rel = apiPath(path)[1];
+		await GH.commit({ branch: GH.branch, prefix: GH.dir, deletes: [rel], message: `Адмінка: видалено ${rel}` });
+		await this.refresh();
+	},
+	async clearExports() {
+		const r = await GH.commit({ branch: GH.branch, prefix: this.p("exports"), mirror: true, keep: (p) => EXPORT_KEEP.has(p), message: "Адмінка: очищено exports/" });
+		await this.refresh();
+		return r.deleted.length;
+	},
+	/** Експорт одним комітом (а не комітом на кожен файл). */
+	async writeExports(files, clear) {
+		const r = await GH.commit({ branch: GH.branch, prefix: this.p("exports"), files, mirror: clear, keep: (p) => EXPORT_KEEP.has(p), message: "Адмінка: експорт сайту в exports/" });
+		await this.refresh();
+		return r;
+	},
+};
+
+/** Яке сховище використовувати: явний вибір у Налаштуваннях або (auto) serve.py, якщо він запущений. */
+async function pickBackend(gesture = false) {
+	const mode = storageMode();
+	if (mode === "github") {
+		if (!GH.ready()) throw Object.assign(new Error("Сховище — GitHub, але не вказано токен або репозиторій."), { storage: true });
+		return GitHubIO;
+	}
+	if (mode === "folder") {
+		if (!FolderIO.supported()) throw Object.assign(new Error("Сховище — папка на диску, але цей браузер не підтримує доступ до папок (потрібен Chrome, Edge або Opera)."), { storage: true });
+		const r = await FolderIO.open(gesture);
+		if (r === true) return FolderIO;
+		throw Object.assign(new Error(r.missing ? "Папку проєкту ще не обрано." : `Потрібен дозвіл на папку «${r.name}».`), { folder: r });
+	}
+	return ServerIO;
+}
+
 const Store = {
 	base: null,
 	comp: null,
-	server: null, // відповідь /__admin/status або null (статичний хостинг)
+	io: ServerIO, // поточне сховище
+	server: null, // відповідь status() сховища або null (лише читання / завантаження файлів)
 	restored: false,
 	dirty: { base: false, comp: false }, // змінено й ще не збережено/не завантажено
-	pending: { base: false, comp: false }, // відрізняється від файлів на диску
+	pending: { base: false, comp: false }, // відрізняється від файлів у сховищі
 	saved: { base: "", comp: "" },
-	disk: {}, // час зміни файлів на диску, коли ми їх востаннє читали або писали
+	disk: {}, // версія файлів у сховищі (mtime або git sha), коли ми їх востаннє читали або писали
+	blobs: new Map(), // object URL для картинок, які браузер не може взяти за відносним шляхом
 	get pendingAny() { return this.pending.base || this.pending.comp; },
 	get dirtyAny() { return this.dirty.base || this.dirty.comp; },
 	get canWrite() { return !!this.server?.write; },
+	/** Де зберігаються файли — для підписів в інтерфейсі. */
+	where() { return this.canWrite ? this.io.label() : "без сховища"; },
 
-	async load(files) {
+	async load(files, gesture = false) {
 		if (files) Object.assign(this, files);
 		else {
-			const get = async (u) => {
-				const r = await fetch(u, { cache: "no-cache" });
-				if (!r.ok) throw new Error(`${u}: HTTP ${r.status}`);
-				return r.json();
+			this.io = await pickBackend(gesture);
+			const get = async (n) => {
+				const b = await this.read(n);
+				if (!b) throw new Error(`${n}: файлу немає (${this.io.label()})`);
+				return JSON.parse(await b.text());
 			};
 			[this.base, this.comp] = await Promise.all([get(FILES.base), get(FILES.comp)]);
 		}
@@ -818,12 +1193,28 @@ const Store = {
 	},
 	async status() {
 		try {
-			const r = await fetch(API + "status", { cache: "no-store" });
-			this.server = r.ok && (r.headers.get("content-type") || "").includes("json") ? await r.json() : null;
-		} catch {
+			this.server = await this.io.status();
+			this.ioError = "";
+		} catch (e) {
+			console.warn("Сховище недоступне", e);
 			this.server = null;
+			this.ioError = e.message;
 		}
 		return this.server;
+	},
+	/** Файл проєкту (шлях від кореня) як Blob: зі сховища, а якщо воно не вміє читати — звичайним fetch. null — файлу немає. */
+	async read(rel) {
+		if (this.io.read) return this.io.read(rel);
+		const r = await fetch(encSeg(rel), { cache: "no-cache" });
+		if (r.status === 404) return null;
+		if (!r.ok) throw new Error(`${rel}: HTTP ${r.status}`);
+		return r.blob();
+	},
+	/** object URL картинки зі сховища (папка, GitHub) — для <img>, який не завантажився за відносним шляхом. */
+	async blobURL(rel) {
+		if (!this.io.read) return null;
+		if (!this.blobs.has(rel)) this.blobs.set(rel, this.io.read(rel).then((b) => (b ? URL.createObjectURL(b) : null)).catch(() => null));
+		return this.blobs.get(rel);
 	},
 	touch(which) {
 		this.dirty[which] = this.pending[which] = true;
@@ -865,16 +1256,38 @@ const Store = {
 		localStorage.removeItem(DRAFT_KEY);
 		location.reload();
 	},
-	async put(path, body, type = "text/plain; charset=utf-8") {
-		const r = await fetch(API + path, { method: "PUT", headers: { "Content-Type": type }, body });
-		const j = await r.json().catch(() => ({}));
-		if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
-		return j;
+	put(path, body, type = "text/plain; charset=utf-8") {
+		return this.io.put(path, body, type);
+	},
+	del(path) {
+		return this.io.del(encSeg(path));
+	},
+	async clearExports() {
+		const n = await this.io.clearExports();
+		await this.status();
+		return n;
+	},
+	/** Записати експорт у exports/; повертає рядки журналу. */
+	async writeExports(files, clear) {
+		const log = [];
+		if (this.io.writeExports) {
+			const r = await this.io.writeExports(files, clear);
+			log.push(r.commit ? `✓ коміт ${r.commit.slice(0, 7)}: змінено ${r.changed.length}, видалено ${r.deleted.length}` : "✓ Без змін: у репозиторії вже ця версія");
+		} else {
+			if (clear) log.push(`очищено exports/: ${await this.io.clearExports()}`);
+			for (const [path, body] of files) {
+				const type = typeof body === "string" ? "text/plain; charset=utf-8" : "application/octet-stream";
+				const j = await this.put("export/" + encSeg(path), body, type);
+				log.push(`✓ ${j.path} · ${size(j.size)}`);
+			}
+		}
+		await this.status();
+		return log;
 	},
 	text(k) {
 		return JSON.stringify(this[k], null, 1) + "\n";
 	},
-	/** Файли, які хтось змінив на диску після того, як ми їх прочитали (інша вкладка, редактор, git). */
+	/** Файли, які хтось змінив у сховищі після того, як ми їх прочитали (інша вкладка, редактор, git). */
 	async changedOnDisk() {
 		const st = await this.status();
 		if (!st?.files) return [];
@@ -887,8 +1300,10 @@ const Store = {
 				const bad = (await this.changedOnDisk()).filter((k) => which.includes(k));
 				if (bad.length) throw Object.assign(new Error("конфлікт"), { conflict: bad.map((k) => FILES[k]) });
 			}
+			const list = which.map((k) => ["save/" + FILES[k], this.text(k)]);
+			if (this.io.putMany) await this.io.putMany(list, `Адмінка: ${which.map((k) => FILES[k]).join(", ")}`);
+			else for (const [p, t] of list) await this.put(p, t, "application/json");
 			for (const k of which) {
-				await this.put("save/" + FILES[k], this.text(k), "application/json");
 				this.saved[k] = JSON.stringify(this[k]);
 				this.dirty[k] = this.pending[k] = false;
 			}
@@ -896,7 +1311,7 @@ const Store = {
 			else localStorage.removeItem(DRAFT_KEY);
 			await this.status();
 			this.disk = { ...this.disk, ...(this.server?.files || {}) };
-			return { mode: "server", saved: which.map((k) => FILES[k]) };
+			return { mode: this.io.kind, saved: which.map((k) => FILES[k]) };
 		}
 		for (const k of which) {
 			downloadFile(FILES[k], this.text(k), "application/json");
@@ -906,21 +1321,82 @@ const Store = {
 	},
 };
 
-/** Без сервера (file:// або інший хостинг без JSON) — показати, як запустити, і дати відкрити файли вручну. */
+/* Картинки media/ зі сховища, якого браузер не бачить за відносним шляхом (GitHub, папка з іншого origin). */
+document.addEventListener("error", (e) => {
+	const img = e.target;
+	if (img?.tagName !== "IMG" || img.dataset.fb || !Store.io.read) return;
+	let rel = (img.getAttribute("src") || "").replace(/^\.?\//, "").split(/[?#]/)[0];
+	if (!/^media\/[^/]+$/.test(rel)) return;
+	try { rel = decodeURIComponent(rel); } catch {}
+	img.dataset.fb = "1";
+	Store.blobURL(rel).then((u) => u && (img.src = u));
+}, true);
+
+/** Те саме для превʼю через background-image (медіатека, вибір картинки): подія error для них не спрацьовує. */
+function fixMediaBg(root) {
+	if (!Store.io.read) return;
+	root.querySelectorAll('[style*="media/"]').forEach((el) => {
+		const m = /url\(['"]?\.?\/?(media\/[^'")?#\/]+)/.exec(el.getAttribute("style") || "");
+		if (!m) return;
+		let rel = m[1];
+		try { rel = decodeURIComponent(rel); } catch {}
+		const probe = new Image();
+		probe.onerror = () => Store.blobURL(rel).then((u) => u && (el.style.backgroundImage = `url("${u}")`));
+		probe.src = m[1];
+	});
+}
+
+/** Без даних (file://, статичний хостинг без JSON, не налаштоване сховище) — дати вибрати джерело. */
 function bootError(err) {
 	return new Promise((resolve) => {
 		const app = document.getElementById("app");
+		const mode = storageMode();
+		const e = (s) => String(s ?? "").replace(/[<&"]/g, (c) => ({ "<": "&lt;", "&": "&amp;", '"': "&quot;" })[c]);
+		const again = err?.folder?.name;
 		app.innerHTML = `<div class="boot-err panel">
-			<h3>Не вдалося завантажити дані</h3>
-			<p class="hint" style="margin-bottom:14px">${String(err?.message || err).replace(/[<&]/g, (c) => (c === "<" ? "&lt;" : "&amp;"))}</p>
-			<p style="margin-bottom:10px">Адмінка читає <span class="tag">base.json</span> і <span class="tag">components.json</span> поруч із собою. Запустіть сервер у теці проєкту й відкрийте <span class="tag">http://localhost:4321/admin.html</span>:</p>
-			<pre class="mono">python3 serve.py</pre>
-			<p style="margin:16px 0 8px">Або оберіть обидва файли вручну (зберігатимуться завантаженням):</p>
+			<h3>${again ? "Підключіть папку проєкту" : "Не вдалося завантажити дані"}</h3>
+			<p class="hint" style="margin-bottom:14px">${e(err?.message || err)}</p>
+			${again ? `<p style="margin-bottom:12px">Браузер просить підтвердити доступ до папки після перезапуску.</p><p><button class="btn btn-primary" id="boot-again">Відкрити папку «${e(again)}»</button></p>` : ""}
+			${FolderIO.supported() ? `<p style="margin:${again ? 18 : 0}px 0 8px"><b>Без сервера:</b> оберіть папку проєкту (там, де <span class="tag">base.json</span> і <span class="tag">components.json</span>). Адмінка писатиме файли прямо в неї.</p><p><button class="btn ${again ? "" : "btn-primary"}" id="boot-folder">Обрати папку проєкту…</button></p>` : `<p style="margin-bottom:8px">Цей браузер не дає доступу до папок на диску. Працювати без сервера можна в Chrome / Edge або через GitHub.</p>`}
+			<p style="margin:18px 0 8px"><b>Через GitHub:</b> дані читаються й зберігаються комітами в репозиторій.</p>
+			<div style="display:grid;gap:8px;max-width:440px">
+				<input class="input mono-input" id="boot-repo" placeholder="власник/репозиторій" value="${e(GH.repo)}">
+				<input class="input mono-input" id="boot-token" type="password" placeholder="Fine-grained токен (Contents: Read and write)" value="${e(GH.auth.token)}">
+				<div class="btn-row"><input class="input mono-input" id="boot-branch" placeholder="гілка: main" value="${e(GH.cfg.branch || "")}" style="max-width:160px"><input class="input mono-input" id="boot-dir" placeholder="тека в репозиторії (порожньо — корінь)" value="${e(GH.cfg.dir || "")}"></div>
+				<div><button class="btn" id="boot-gh">Відкрити з GitHub</button></div>
+			</div>
+			<p style="margin:18px 0 8px"><b>Із сервером:</b> <span class="tag">python3 serve.py</span> і <span class="tag">http://localhost:4321/admin.html</span>.</p>
+			<p style="margin:18px 0 8px">Або оберіть обидва JSON вручну (зберігатимуться завантаженням):</p>
 			<input type="file" id="boot-files" accept=".json,application/json" multiple>
+			${mode !== "auto" ? `<p style="margin-top:18px"><button class="btn btn-ghost btn-sm" id="boot-auto">Скинути вибір сховища (автоматично)</button></p>` : ""}
 		</div>`;
-		document.getElementById("boot-files").onchange = async (e) => {
+		const go = async (fn) => {
+			try {
+				await fn();
+				resolve();
+			} catch (e2) {
+				if (e2?.name !== "AbortError") alert(e2.message);
+			}
+		};
+		const q = (id) => document.getElementById(id);
+		if (q("boot-again")) q("boot-again").onclick = () => go(() => Store.load(null, true));
+		if (q("boot-folder")) q("boot-folder").onclick = () => go(async () => {
+			await FolderIO.pick();
+			localStorage.setItem(STORAGE_KEY, "folder");
+			await Store.load(null, true);
+		});
+		q("boot-gh").onclick = () => go(async () => {
+			Object.assign(GH.cfg, { repo: q("boot-repo").value.trim(), branch: q("boot-branch").value.trim(), dir: q("boot-dir").value.trim() });
+			GH.saveCfg();
+			GH.auth.token = q("boot-token").value;
+			if (!GH.ready()) throw new Error("Вкажіть репозиторій у вигляді власник/назва і токен");
+			localStorage.setItem(STORAGE_KEY, "github");
+			await Store.load();
+		});
+		if (q("boot-auto")) q("boot-auto").onclick = () => { localStorage.removeItem(STORAGE_KEY); location.reload(); };
+		q("boot-files").onchange = async (ev) => {
 			const files = {};
-			for (const f of e.target.files) {
+			for (const f of ev.target.files) {
 				try {
 					const j = JSON.parse(await f.text());
 					if (j.styles && j.blocks) files.comp = j;
@@ -928,12 +1404,8 @@ function bootError(err) {
 				} catch {}
 			}
 			if (!files.base || !files.comp) return alert("Потрібні обидва файли: base.json і components.json");
-			try {
-				await Store.load(files);
-				resolve();
-			} catch (e2) {
-				alert(e2.message);
-			}
+			Store.io = ServerIO;
+			go(() => Store.load(files));
 		};
 	});
 }
@@ -947,7 +1419,7 @@ try {
 
 /* ================= Адмінка =================
  * Екрани малюються з base.json (D) і components.json (C). Маршрути — через hash (#/content/pages тощо).
- * Поля з bind() пишуть зміни прямо в модель; «Зберегти» (Ctrl+S) записує файли через serve.py.
+ * Поля з bind() пишуть зміни прямо в модель; «Зберегти» (Ctrl+S) записує файли в сховище (serve.py, папка або GitHub).
  */
 const D = Store.base;
 const C = Store.comp;
@@ -1052,6 +1524,7 @@ const P = {
 	plug: '<path d="M12 22v-5M9 8V2M15 8V2M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/>',
 	settings: '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
 	plus: '<path d="M5 12h14M12 5v14"/>',
+	github: '<path d="M9 19c-4 1.5-4-2-6-2.5M15 22v-3.5a3 3 0 0 0-1-2.5c3 0 6-2 6-5.5a4.5 4.5 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12 12 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.5 4.5 0 0 0 4 9.5C4 13 7 15 10 15a3 3 0 0 0-1 2.5V22"/>',
 	alert: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3ZM12 9v4M12 17h.01"/>',
 	chevR: '<path d="m9 18 6-6-6-6"/>',
 	chevD: '<path d="m6 9 6 6 6-6"/>',
@@ -1472,8 +1945,8 @@ function onDirty() {
 	if (!el || !btn) return;
 	const files = [Store.dirty.base && "base.json", Store.dirty.comp && "components.json"].filter(Boolean).join(", ");
 	el.className = "save-state" + (Store.dirtyAny ? " dirty" : Store.pendingAny ? " local" : "");
-	el.textContent = Store.dirtyAny ? `Не збережено: ${files}` : Store.pendingAny ? "Файли завантажено — замініть ними файли проєкту" : Store.canWrite ? "Усе збережено у файли" : "Без змін";
-	el.title = Store.canWrite ? "serve.py записує base.json і components.json на диск" : "Без сервера «Зберегти» завантажує JSON-файли — замініть ними наявні в теці проєкту";
+	el.textContent = Store.dirtyAny ? `Не збережено: ${files}` : Store.pendingAny ? "Файли завантажено — замініть ними файли проєкту" : Store.canWrite ? (Store.io.kind === "github" ? "Усе збережено в GitHub" : "Усе збережено у файли") : "Без змін";
+	el.title = Store.canWrite ? `Сховище: ${Store.where()} — «Зберегти» записує base.json і components.json туди` : "Без сховища «Зберегти» завантажує JSON-файли — замініть ними наявні в теці проєкту (або підключіть папку чи GitHub у Налаштуваннях)";
 	btn.disabled = !Store.dirtyAny;
 	btn.classList.toggle("btn-primary", Store.dirtyAny);
 	btn.innerHTML = `${ic(Store.canWrite ? "save" : "download", "i-sm")} ${Store.canWrite ? "Зберегти" : "Завантажити JSON"}`;
@@ -1489,10 +1962,10 @@ async function saveAll() {
 			r = await Store.save();
 		} catch (e) {
 			if (!e.conflict) throw e;
-			if (!confirm(`${e.conflict.join(", ")} змінено на диску після завантаження адмінки (інша вкладка чи редактор).\n\nОК — перезаписати вашою версією (чужі зміни зникнуть).\nСкасувати — нічого не писати; чужі зміни підхопить «Відкинути незбережені зміни» в меню «⋯» (ваші правки при цьому зникнуть).`)) return toast("Збереження скасовано: файл на диску новіший", true);
+			if (!confirm(`${e.conflict.join(", ")} змінено в сховищі (${Store.where()}) після завантаження адмінки (інша вкладка, редактор, git).\n\nОК — перезаписати вашою версією (чужі зміни зникнуть).\nСкасувати — нічого не писати; чужі зміни підхопить «Відкинути незбережені зміни» в меню «⋯» (ваші правки при цьому зникнуть).`)) return toast("Збереження скасовано: файл на диску новіший", true);
 			r = await Store.save(true);
 		}
-		toast(r.mode === "server" ? `Збережено: ${r.saved.join(", ")}` : `Завантажено ${r.saved.join(", ")} — замініть ними файли проєкту`);
+		toast(r.mode !== "download" ? `Збережено (${Store.where()}): ${r.saved.join(", ")}` : `Завантажено ${r.saved.join(", ")} — замініть ними файли проєкту`);
 	} catch (e) {
 		toast("Не вдалося зберегти: " + e.message, true);
 	}
@@ -1525,11 +1998,11 @@ function dashFilesCard() {
 	const ex = Store.server?.exports || [];
 	const row = (name, href, note, dirty) => `<a href="${href}"><span class="mono" style="width:140px">${name}</span><span class="grow muted">${note}</span>${dirty ? '<span class="badge badge-warning">не збережено</span>' : '<span class="badge badge-success">збережено</span>'}</a>`;
 	return `<div class="card">
-		<div class="card-head">Файли застосунку ${Store.canWrite ? '<span class="badge badge-success">serve.py: запис у файли</span>' : '<span class="badge badge-warning">без сервера: збереження завантаженням</span>'}</div>
+		<div class="card-head">Файли застосунку ${Store.canWrite ? `<span class="badge badge-success">${esc(Store.where())}: запис</span>` : '<a class="badge badge-warning" href="#/settings/storage">без сховища: збереження завантаженням</a>'}</div>
 		<div class="rows">
 			${row("base.json", "#/content/pages", `${live(D.pages).length} сторінок · ${live(D.products).length} товарів · ${D.media.length} медіа`, Store.dirty.base)}
 			${row("components.json", "#/components", `${C.blocks.length} блоків · ${Object.keys(C.styles).length} стилів`, Store.dirty.comp)}
-			<a href="#/export"><span class="mono" style="width:140px">exports/</span><span class="grow muted">${Store.server ? `${ex.length} ${plural(ex.length, "файл", "файли", "файлів")}` : "список доступний із serve.py"}</span>${ic("chevR", "i-sm faint")}</a>
+			<a href="#/export"><span class="mono" style="width:140px">exports/</span><span class="grow muted">${Store.server ? `${ex.length} ${plural(ex.length, "файл", "файли", "файлів")}` : "список доступний зі сховищем"}</span>${ic("chevR", "i-sm faint")}</a>
 		</div></div>`;
 }
 function viewDashboard() {
@@ -2346,7 +2819,7 @@ function viewMedia() {
 	return `<div class="page">
 		<div class="page-head"><h1>Медіатека</h1>
 			<div class="btn-row"><button class="btn" data-act="media-upload">${ic("upload", "i-sm")} Завантажити файли</button></div></div>
-		${Store.canWrite ? "" : `<div class="notice"><div><b>Завантаження файлів потребує serve.py</b>Нові зображення записуються в папку media/ через локальний сервер.</div></div>`}
+		${Store.canWrite ? "" : `<div class="notice"><div><b>Завантаження файлів потребує сховища</b>Нові зображення записуються в media/ — потрібне serve.py, папки проєкту або GitHub (Налаштування → Сховище і GitHub).</div><a class="btn btn-sm" href="#/settings/storage">Налаштувати</a></div>`}
 		<div class="toolbar">
 			<div class="input-icon" style="width:300px">${ic("search", "i-sm")}<input class="input input-sm" placeholder="Шукати за іменем файлу…" data-act-input="filter-media"></div>
 			<span class="muted" style="font-size:13px">${D.media.length} ${plural(D.media.length, "файл", "файли", "файлів")} у media/</span>
@@ -2396,6 +2869,12 @@ function srcsetOf(src, upTo = "md") {
 	return out.length > 1 ? out.join(", ") : "";
 }
 async function loadImg(source) {
+	// media/ зі сховища без сервера: з file:// чи чужого origin canvas інакше «забруднюється» і toBlob() падає
+	if (typeof source === "string" && Store.io.read && /^\.?\/?media\/[^/?#]+$/.test(source)) {
+		let rel = source.replace(/^\.?\//, "");
+		try { rel = decodeURIComponent(rel); } catch {}
+		source = (await Store.read(rel).catch(() => null)) || source;
+	}
 	const url = source instanceof Blob ? URL.createObjectURL(source) : source;
 	try {
 		const img = new Image();
@@ -2465,7 +2944,7 @@ async function storeImage(f) {
 	return { src: j.path, mime: main.type || f.type, size: main.size, width: keep ? W : w, height: keep ? H : h, original: { width: W, height: H, size: f.size }, ...(Object.keys(sizes).length ? { sizes } : {}) };
 }
 async function uploadMedia() {
-	if (!Store.canWrite) return toast("Завантаження файлів працює лише через serve.py", true);
+	if (!Store.canWrite) return toast("Завантаження файлів потребує сховища: serve.py, папки проєкту або GitHub (Налаштування → Сховище і GitHub)", true);
 	const files = await pickFiles("image/*", true);
 	if (!files.length) return;
 	let n = 0;
@@ -2488,7 +2967,7 @@ async function uploadMedia() {
 }
 /** Створити копії 800 / 300 для вже завантажених картинок (без зміни основного файлу). */
 async function buildSizes(list) {
-	if (!Store.canWrite) return toast("Створення розмірів працює лише через serve.py", true);
+	if (!Store.canWrite) return toast("Створення розмірів потребує сховища: serve.py, папки проєкту або GitHub (Налаштування → Сховище і GitHub)", true);
 	const todo = list.filter((m) => RASTER.test(m.mime || "") && IMG_SIZES.some(([k, max]) => !m.sizes?.[k] && Math.max(m.width || 0, m.height || 0) > max));
 	if (!todo.length) return toast("Усі розміри вже є");
 	let n = 0;
@@ -2518,7 +2997,7 @@ const ICON_SIZES = [32, 180, 192, 512];
 const isSvg = (src) => /\.svg(?:[?#]|$)/i.test(String(src || ""));
 const iconSource = () => D.site.favicon || D.site.logoSource || D.site.logo || null;
 const iconSet = () => { const i = D.site.icons; return i && i.from === iconSource() && ICON_SIZES.every((n) => i[n]) ? i : null; };
-const delMedia = (path) => /^media\/[^?#]+$/.test(path || "") && !D.media.some((m) => m.src === path) ? fetch(API + path.split("/").map(encodeURIComponent).join("/"), { method: "DELETE" }).catch(() => {}) : null;
+const delMedia = (path) => Store.canWrite && /^media\/[^?#]+$/.test(path || "") && !D.media.some((m) => m.src === path) ? Store.del(path).catch(() => {}) : null;
 async function setLogo(src) {
 	const prev = D.site.logo !== D.site.logoSource ? D.site.logo : null; // попередня зменшена копія
 	D.site.logo = src || null;
@@ -2587,7 +3066,7 @@ async function refreshIcons(force = false) {
 	}
 }
 
-/** Видалити медіафайл: з медіатеки, а через serve.py — і з папки media/. */
+/** Видалити медіафайл: з медіатеки, а зі сховищем (serve.py, папка, GitHub) — і з media/. */
 async function deleteMedia(id) {
 	const i = D.media.findIndex((x) => x.id === id);
 	if (i < 0) return;
@@ -2595,13 +3074,9 @@ async function deleteMedia(id) {
 	const rel = String(m.src || "").replace(/^\.?\//, "");
 	const onDisk = Store.canWrite && /^media\/[^?#]+$/.test(rel) && !D.media.some((x) => x !== m && String(x.src || "").replace(/^\.?\//, "") === rel);
 	const warn = usedIn(m.src).includes("badge") ? "\n\nФайл ще використовується на сайті — ці зображення зникнуть." : "";
-	if (!confirm(onDisk ? `Видалити «${m.filename}» назавжди? Файл буде стерто з папки media/, це не можна скасувати.${warn}` : `Прибрати файл із медіатеки? Сам файл лишиться в папці media/${Store.canWrite ? "" : " (стерти його можна лише через serve.py)"}.${warn}`)) return;
+	if (!confirm(onDisk ? `Видалити «${m.filename}» назавжди? Файл буде стерто з media/ (${Store.where()}), це не можна скасувати${Store.io.kind === "github" ? " (окрім історії git)" : ""}.${warn}` : `Прибрати файл із медіатеки? Сам файл лишиться в папці media/${Store.canWrite ? "" : " (стерти його можна лише зі сховищем: serve.py, папка або GitHub)"}.${warn}`)) return;
 	if (onDisk) {
-		const del = async (path) => {
-			const r = await fetch(API + path.split("/").map(encodeURIComponent).join("/"), { method: "DELETE" });
-			const j = await r.json().catch(() => ({}));
-			if (!r.ok && r.status !== 404) throw new Error(j.error || `HTTP ${r.status}`);
-		};
+		const del = (path) => Store.del(path);
 		try {
 			await del(rel);
 		} catch (e) {
@@ -2914,6 +3389,7 @@ const SETTINGS = [
 	["Сайт", [["general", "globe", "Загальні", "Ідентичність сайту, логотип, favicon та налаштування читання"], ["social", "share", "Соціальні посилання", "Посилання на профілі в соцмережах"]]],
 	["SEO · AEO · GEO", [["audit", "checkCircle", "SEO-аудит", "Перевірка заголовків, розмітки, локації та AI-готовності сайту"], ["seo", "search", "SEO", "Заголовки, шаблони, мови, індексація та верифікація"], ["business", "globe", "Бізнес і локація", "Адреса, телефон, години роботи й координати для Google та AI"], ["ai", "database", "AI-пошук: llms.txt і боти", "llms.txt, правила для AI-ботів у robots.txt, фід товарів"], ["redirects", "link", "Редіректи", "Старі адреси, що ведуть на нові"], ["analytics", "plug", "Аналітика та IndexNow", "GA4, GTM, Meta Pixel й швидка індексація"]]],
 	["Магазин", [["crm", "external", "CRM і замовлення", "Адреса CRM і API, куди кошик надсилає замовлення"]]],
+	["Сховище і публікація", [["storage", "database", "Сховище і GitHub", "Де зберігаються файли (сервер, папка на диску чи GitHub), токен GitHub і публікація сайту"]]],
 ];
 /* ---------- Екрани SEO · AEO · GEO ---------- */
 const sfIn = (label, obj, key, o = {}) => `<div class="field"><label>${label}</label><input class="input ${o.mono ? "mono-input" : ""}" ${o.ph ? `placeholder="${esc(o.ph)}"` : ""} ${o.max ? `style="max-width:${o.max}px"` : ""} value="${esc(obj[key])}" ${bind(obj, key)}>${o.hint ? `<div class="hint">${o.hint}</div>` : ""}</div>`;
@@ -3167,6 +3643,7 @@ function viewSettingsPage(id) {
 			<div class="panel"><div class="field"><label>Адреса CRM</label><input class="input mono-input" placeholder="https://crm.example.com" value="${esc(D.site.crmUrl)}" ${bind(D.site, "crmUrl")}><div class="hint">Відкривається за пунктом «CRM» у меню зліва. Замовлення приходять туди, а не в адмінку.${D.site.crmUrl ? "" : " Порожньо — береться адреса з API замовлень."}</div></div>
 			<div class="field" style="margin:0"><label>Адреса API замовлень</label><input class="input mono-input" value="${esc(D.site.orderApiUrl)}" ${bind(D.site, "orderApiUrl")}><div class="hint">Повна URL-адреса, на яку кошик надсилає замовлення (POST).</div></div></div>`,
 
+		storage: viewStorage,
 	};
 	return `<div class="page page-narrow">${(S2[id] || SETTINGS_VIEWS[id] || viewNotFound)()}</div>`;
 }
@@ -3184,6 +3661,7 @@ function modal(html) {
 	el.innerHTML = html;
 	el.addEventListener("mousedown", (e) => e.target === el && closeModal());
 	document.body.appendChild(el);
+	fixMediaBg(el);
 }
 const closeModal = () => document.getElementById("overlay")?.remove();
 
@@ -3242,7 +3720,14 @@ function render() {
 	else if (p[0] === "menus" && p[1]) { html = viewMenu(p[1]); title = "Редагувати меню"; }
 	else if (p[0] === "menus") { html = viewMenus(); title = "Меню & Футер"; }
 	else if (p[0] === "theme") { html = viewTheme(); title = "Тема сайту"; after = navSample; }
-	else if (p[0] === "components") { html = viewComponents(); title = "Компоненти"; after = () => mountComponents(p.slice(1)); }
+	else if (p[0] === "components") {
+		title = "Компоненти";
+		if (CX) { html = CX.viewComponents(); after = () => CX.mountComponents(p.slice(1)); }
+		else {
+			html = `<div class="empty" style="padding:40px;text-align:center;color:var(--muted)">Завантаження компонентів…</div>`;
+			after = () => loadComponents().then(() => { if (location.hash.startsWith("#/components")) rerender(); }, (e) => { document.getElementById("main").innerHTML = `<div class="empty" style="padding:40px">Не вдалося завантажити compon.js: ${esc(e.message)}. Відкривайте адмінку через сервер (serve.py / serve.js) або підключіть папку проєкту.</div>`; });
+		}
+	}
 	else if (p[0] === "export") { html = viewExport(); title = "Експорт"; }
 	else if (p[0] === "settings" && p[1]) { html = viewSettingsPage(p[1]); title = "Налаштування"; after = readingExample; }
 	else if (p[0] === "settings") { html = viewSettings(); title = "Налаштування"; }
@@ -3253,6 +3738,7 @@ function render() {
 	document.title = `${title} · ${D.site.title}`;
 	markNav("/" + p.join("/"));
 	after?.();
+	fixMediaBg(main);
 }
 
 function rerender() {
@@ -3703,6 +4189,18 @@ document.addEventListener("click", (e) => {
 		case "export-run":
 			runExport();
 			break;
+		case "gh-deploy":
+			deployGitHub();
+			break;
+		case "gh-check":
+			ghCheck();
+			break;
+		case "gh-pages":
+			ghEnablePages();
+			break;
+		case "folder-pick":
+			pickFolder();
+			break;
 		case "export-refresh":
 			Store.status().then(() => rerender());
 			break;
@@ -3741,7 +4239,7 @@ document.addEventListener("input", (e) => {
 			if (B.map) v = B.map(v);
 			if (B.set) B.set(v);
 			else B.obj[B.key] = v;
-			Store.touch(B.store || "base");
+			if (B.store !== false) Store.touch(B.store || "base");
 			B.after?.(v, el);
 			if (B.block) {
 				B.block.summary = blockSummary(B.block);
@@ -3753,6 +4251,7 @@ document.addEventListener("input", (e) => {
 	const act = el.dataset?.actInput;
 	if (act === "filter-rows" || act === "filter-status") { S[act === "filter-rows" ? "listQ" : "listStatus"] = el.value; S.page = 1; applyList(); }
 	if (act === "list-sort") { S.listSort = el.value; S.page = 1; rerender(); }
+	if (act === "storage-mode" && el.checked) setStorage(el.value);
 	if (act === "bulk-all") { document.querySelectorAll('tr[data-row]:not([hidden]) [data-act-input="bulk-one"]').forEach((c) => (c.checked = el.checked)); bulkSync(); }
 	if (act === "bulk-one") bulkSync();
 	if (act === "pg-size") { S.pageSize = +el.value; S.page = 1; applyList(); }
@@ -3891,7 +4390,7 @@ window.addEventListener("storage", (e) => {
 window.addEventListener("focus", async () => {
 	if (!Store.canWrite) return;
 	const bad = await Store.changedOnDisk();
-	if (bad.length) warnConflict(`${bad.map((k) => FILES[k]).join(", ")} змінено на диску поза цією вкладкою. ${Store.dirtyAny ? "Перед збереженням адмінка запитає, чи перезаписувати." : "Перезавантажте сторінку, щоб підхопити зміни."}`);
+	if (bad.length) warnConflict(`${bad.map((k) => FILES[k]).join(", ")} змінено в сховищі (${Store.where()}) поза цією вкладкою. ${Store.dirtyAny ? "Перед збереженням адмінка запитає, чи перезаписувати." : "Перезавантажте сторінку, щоб підхопити зміни."}`);
 });
 
 /* ================= Компоненти: стилі й HTML блоків (components.json) ================= */
@@ -4018,311 +4517,21 @@ function openBlocksPreview(title, list, { mobile = false } = {}) {
 	sel.onchange = draw;
 }
 
-/* ---------- редактор правил (дерево з components.json) ---------- */
-const HEX = /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
-const toPicker = (v) => {
-	let x = v.slice(1);
-	if (x.length === 3) x = [...x].map((c) => c + c).join("");
-	return { rgb: "#" + x.slice(0, 6), a: x.slice(6) };
-};
-/** Кольорові частини значення: одинарний hex або light-dark(hex, hex). */
-function colorParts(v) {
-	v = String(v).trim();
-	if (HEX.test(v)) return { parts: [v], build: ([a]) => a };
-	const m = /^light-dark\(\s*(#[0-9a-f]{3,8})\s*,\s*(#[0-9a-f]{3,8})\s*\)$/i.exec(v);
-	if (m && HEX.test(m[1]) && HEX.test(m[2])) return { parts: [m[1], m[2]], build: ([a, b]) => `light-dark(${a}, ${b})` };
-	return null;
-}
-const xBtn = (title, onclick) => h("button", { type: "button", className: "btn btn-ghost btn-sm btn-icon x", title, innerHTML: ic("x", "i-sm"), onclick });
-
-function declRow(styleName, node, prop) {
-	const row = h("div", { className: "decl" });
-	const draw = () => {
-		row.replaceChildren();
-		const val = node.decls[prop] ?? "";
-		const name = h("input", { type: "text", value: prop, title: "Назва властивості" });
-		const valIn = h("input", { type: "text", value: val });
-		const cp = colorParts(val);
-		const swatches = (cp ? cp.parts : []).map((part, i) => {
-			const { rgb, a } = toPicker(part);
-			return h("input", {
-				type: "color", value: rgb, title: cp.parts.length > 1 ? (i ? "темна тема" : "світла тема") : "колір",
-				oninput(e) {
-					cp.parts[i] = e.target.value + a;
-					valIn.value = cp.build(cp.parts);
-					bs.setDecl(node, prop, valIn.value);
-					touchComp();
-				},
-			});
-		});
-		valIn.oninput = () => { bs.setDecl(node, prop, valIn.value); touchComp(); };
-		valIn.onchange = draw; // оновити свотчі
-		name.onchange = () => { // перейменування зі збереженням порядку
-			const nn = name.value.trim();
-			if (!nn || nn === prop) return;
-			node.decls = Object.fromEntries(Object.entries(node.decls).map(([k, v]) => [k === prop ? nn : k, v]));
-			prop = nn;
-			bs.rebuild(styleName);
-			touchComp();
-		};
-		row.append(name, h("div", { className: "v" }, valIn, ...swatches), xBtn("Видалити властивість", () => { bs.setDecl(node, prop, null); row.remove(); touchComp(); }));
-	};
-	draw();
-	return row;
-}
-
-function declsBox(styleName, node) {
-	const box = h("div");
-	for (const prop of Object.keys(node.decls)) box.append(declRow(styleName, node, prop));
-	const add = h("button", {
-		type: "button", className: "btn btn-ghost btn-sm", innerHTML: `${ic("plus", "i-sm")} властивість`,
-		onclick() {
-			const n = h("input", { type: "text", placeholder: "property" });
-			const v = h("input", { type: "text", placeholder: "value" });
-			const row = h("div", { className: "decl" }, n, h("div", { className: "v" }, v), h("span"));
-			const commit = () => {
-				const p = n.value.trim();
-				if (!p || !v.value.trim()) return;
-				bs.setDecl(node, p, v.value.trim());
-				touchComp();
-				row.replaceWith(declRow(styleName, node, p));
-			};
-			n.onchange = v.onchange = commit;
-			box.insertBefore(row, tools);
-			n.focus();
-		},
+/* ---------- екран «Компоненти»: код у compon.js, підвантажується при першому відкритті ---------- */
+let CX = null, cxLoading = null;
+function loadComponents() {
+	// без сервера (file://) import() модуля з диска заборонено — беремо compon.js зі сховища через blob:
+	const load = () => import("./compon.js").catch(async (e) => {
+		const b = Store.io.read ? await Store.read("compon.js").catch(() => null) : null;
+		if (!b) throw e;
+		const u = URL.createObjectURL(new Blob([await b.text()], { type: "text/javascript" }));
+		try { return await import(u); } finally { URL.revokeObjectURL(u); }
 	});
-	const tools = h("div", { className: "tools" }, add);
-	box.append(tools);
-	return box;
-}
-
-function nodesView(styleName, nodes, refresh) {
-	const box = h("div");
-	for (const node of nodes) {
-		if (node.type === "comment") { box.append(h("div", { className: "cm", textContent: "/* " + node.text + " */" })); continue; }
-		if (node.type === "style") {
-			const sel = h("input", { type: "text", value: node.selector, onchange() { bs.setSelector(node, sel.value); touchComp(); } });
-			const del = xBtn("Видалити правило", () => {
-				if (!confirm("Видалити правило " + node.selector + "?")) return;
-				bs.removeRule(styleName, node);
-				touchComp();
-				refresh();
-			});
-			box.append(h("div", { className: "rule" }, h("div", { className: "sel" }, sel, del), declsBox(styleName, node)));
-		} else if (node.type === "layer" || node.type === "media" || node.type === "supports") {
-			const cond = h("input", {
-				type: "text", value: node.type === "layer" ? node.name : node.condition, disabled: node.type === "layer",
-				onchange() { bs.setCondition(styleName, node, cond.value); touchComp(); },
-			});
-			const add = h("button", {
-				type: "button", className: "btn btn-ghost btn-sm", innerHTML: `${ic("plus", "i-sm")} правило`,
-				onclick() {
-					const s = prompt("Селектор нового правила:");
-					if (!s) return;
-					bs.addRule(styleName, node, s.trim(), {});
-					touchComp();
-					refresh();
-				},
-			});
-			box.append(h("div", { className: "grp" }, h("div", { className: "hd" }, "@" + node.type, cond, add), nodesView(styleName, node.rules, refresh)));
-		} else if (node.type === "keyframes") {
-			box.append(h("div", { className: "grp" }, h("div", { className: "hd" }, "@keyframes " + node.name),
-				...node.frames.map((f) => h("div", { className: "rule" }, h("b", { className: "mono", textContent: f.selector }), declsBox(styleName, f)))));
-		}
-	}
-	return box;
-}
-
-function styleView(name, open = false) {
-	const s = C.styles[name];
-	if (!s) return h("p", { className: "hint", textContent: `Стиль «${name}» не знайдено` });
-	const d = h("details", { className: "st", open }, h("summary", {}, name, h("small", { textContent: `${s.group} · ${s.classes.slice(0, 4).join(" ")}${s.classes.length > 4 ? " …" : ""}` })));
-	const body = h("div", { className: "body" });
-	const refresh = () => body.replaceChildren(nodesView(name, s.rules, refresh));
-	d.addEventListener("toggle", () => { if (d.open && !body.hasChildNodes()) refresh(); });
-	if (open) refresh();
-	d.append(body);
-	return d;
-}
-
-function tokensView() {
-	const node = bs.tokenNode;
-	const over = themeDecls();
-	const filter = h("input", { className: "input input-sm", placeholder: "Фільтр: color, radius, font…", style: "margin-bottom:8px" });
-	const list = h("div");
-	const draw = () => {
-		list.replaceChildren();
-		const q = filter.value.trim();
-		for (const prop of Object.keys(node.decls)) {
-			if (!prop.startsWith("--") || !prop.includes(q)) continue;
-			const r = declRow("tokens", node, prop);
-			if (over[prop]) { r.classList.add("themed"); r.title = `«Тема сайту» перекриває: ${over[prop]}`; }
-			list.append(r);
-		}
-	};
-	filter.oninput = draw;
-	draw();
-	return h("div", {}, filter, list);
-}
-
-function htmlEditor(b) {
-	const ta = h("textarea", { className: "textarea code-area html-area", value: b.html, spellcheck: false });
-	let t;
-	ta.oninput = () => {
-		clearTimeout(t);
-		t = setTimeout(() => { b.html = ta.value; touchComp(); cxRender(b.label || b.name, b.html, [...C.globalStyles, ...b.styles]); }, 300);
-	};
-	return h("div", {}, h("p", { className: "hint", style: "margin:0 0 8px", textContent: "Розмітка блоку для превʼю й експорту. Картинки — шляхи з медіатеки (media/…)." }), ta);
-}
-
-/* ---------- екран «Компоненти» ---------- */
-function viewComponents() {
-	return `<div class="cx">
-		<nav class="cx-nav" id="cx-nav" aria-label="Компоненти й стилі"></nav>
-		<section class="cx-ed" id="cx-ed"></section>
-		<section class="cx-prev">
-			<div class="cx-bar"><b id="cx-title"></b><span style="flex:1"></span>
-				<label class="check-row" style="font-size:12.5px" title="Накласти кольори й шрифти з «Тема сайту»"><input type="checkbox" class="checkbox" id="cx-theme" ${S.cxTheme ? "checked" : ""}> тема сайту</label>
-				<select class="select select-sm" id="cx-scheme" style="width:100px"><option value="light">світла</option><option value="dark">темна</option></select>
-				<select class="select select-sm" id="cx-width" style="width:90px"><option value="100%">авто</option><option value="1280px">1280</option><option value="768px">768</option><option value="390px">390</option></select>
-				<button class="btn btn-ghost btn-sm btn-icon" id="cx-open" title="Відкрити в новій вкладці">${ic("external", "i-sm")}</button>
-			</div>
-			<div class="cx-stage"><iframe id="cx-frame" title="Попередній перегляд"></iframe></div>
-		</section></div>`;
-}
-
-let cxLast = null; // { title, html, styles, bare, css } — для «Відкрити в новій вкладці»
-function cxRender(title, html, styles, { bare = false, css = "" } = {}) {
-	const frame = $("#cx-frame");
-	if (!frame) return;
-	cxLast = { title, html, styles, bare, css };
-	$("#cx-title").textContent = title;
-	frame.style.width = S.cxWidth;
-	renderFrame(frame, html, styles, { scheme: S.cxScheme, theme: S.cxTheme, bare, css });
-}
-
-/* Превʼю «chrome»-стилів: шапка, верхня смуга, підвал — та сама розмітка, що й в експорті */
-const CHROME_PART = { "skip-link": "header", topbar: "header", header: "header", footer: "footer", "theme-switcher": "footer" };
-const CHROME_JS = (SC = "script") => `<${SC}>(() => {
-	const b = document.querySelector(".nav__menu-btn"), p = document.getElementById("nav-panel");
-	if (b && p) b.addEventListener("click", () => { const o = b.getAttribute("aria-expanded") !== "true"; b.setAttribute("aria-expanded", String(o)); p.hidden = !o; });
-	document.querySelectorAll("[data-theme-set]").forEach((x) => x.addEventListener("click", () => {
-		const t = x.dataset.themeSet, r = document.documentElement;
-		r.classList.remove("light", "dark");
-		r.classList.add(t === "system" ? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light") : t);
-		document.querySelectorAll("[data-theme-set]").forEach((y) => y.setAttribute("aria-pressed", String(y === x)));
-	}));
-})();</${SC}>`;
-function chromePreview(name) {
-	const part = CHROME_PART[name];
-	if (!part) return null;
-	PHI = null;
-	const ctx = { prefix: "", scripts: new Set(), hasCart: true };
-	const filler = `<main id="main" class="page-blocks"><section class="wrap sec"><p class="eyebrow">Превʼю</p><h1 class="display d3">${esc(D.site.title || "Сайт")}</h1><p class="lead">${part === "header" ? "Шапка сайту: логотип, меню «primary», кошик і верхня смуга з «Тема сайту». На вузькій ширині з'являється кнопка мобільного меню." : "Підвал сайту: службова сторінка «footer», меню footer_product / footer_company / footer_support, соцмережі й перемикач теми."}</p></section></main>`;
-	const html = part === "header"
-		? `<a class="skip-link" href="#main">Перейти до вмісту</a>${siteHeader(ctx)}${filler}`
-		: `${filler}${siteFooter(ctx)}`;
-	return { title: part === "header" ? "Шапка сайту (header, topbar)" : "Підвал сайту (footer)", html: html + [...ctx.scripts].join("\n") + CHROME_JS(), styles: Object.keys(C.styles), opts: { bare: true, css: SITE_CSS } };
-}
-
-function mountComponents([kind, name] = []) {
-	const id = kind === "tokens" || kind === "global" ? kind
-		: kind === "block" && blockByName(name) ? "b:" + name
-		: kind === "style" && C.styles[name] ? "s:" + name : null;
-	if (!id) {
-		location.replace("#/components/block/" + (blockByName("hero") || sortedBlocks()[0]).name);
-		return;
-	}
-	const globals = C.globalStyles;
-	const used = new Set(C.blocks.flatMap((b) => b.styles));
-	const others = Object.keys(C.styles).filter((n) => !used.has(n) && !globals.includes(n));
-
-	/* навігація */
-	const nav = $("#cx-nav");
-	const link = (href, label, small, on) => h("a", { href, className: on ? "on" : "" }, h("span", { textContent: label, title: label }), small != null ? h("small", { textContent: small }) : null);
-	nav.append(
-		h("input", {
-			className: "input input-sm", placeholder: "Пошук…", type: "search",
-			oninput(e) {
-				const q = e.target.value.trim().toLowerCase();
-				nav.querySelectorAll("a").forEach((a) => (a.hidden = !!q && !a.textContent.toLowerCase().includes(q)));
-			},
-		}),
-		h("h3", { textContent: "Тема" }),
-		link("#/components/tokens", "Змінні :root", "tokens", id === "tokens"),
-		link("#/components/global", "Глобальні стилі", globals.length, id === "global"),
-		h("h3", { textContent: `Блоки · ${C.blocks.length}` }),
-		...sortedBlocks().map((b) => link("#/components/block/" + b.name, b.label || b.name, b.name, id === "b:" + b.name)),
-		h("h3", { textContent: "Решта (chrome, legacy…)" }),
-		...others.map((n) => link("#/components/style/" + n, n, C.styles[n].group, id === "s:" + n)),
-	);
-	nav.querySelector("a.on")?.scrollIntoView({ block: "center" });
-
-	/* редактор + превʼю */
-	const ed = $("#cx-ed");
-	const showcase = blockByName("cards") || sortedBlocks()[0];
-	if (id === "tokens") {
-		ed.append(
-			h("h2", { textContent: "Змінні :root" }),
-			h("p", { className: "hint", innerHTML: `Кольори, шрифти, розміри й відступи всіх компонентів (стиль <span class="tag">tokens</span>). Значення з <a href="#/theme"><u>Тема сайту</u></a> накладаються поверх — такі змінні виділено.` }),
-			tokensView(),
-		);
-		cxRender(`Токени · ${showcase.label || showcase.name}`, showcase.html, [...globals, ...showcase.styles]);
-	} else if (id === "global") {
-		ed.append(h("h2", { textContent: "Глобальні стилі" }), h("p", { className: "hint", textContent: "Підключаються до кожного блоку: скидання, токени, базова типографіка, ритм." }), ...globals.map((n) => styleView(n)));
-		const b = blockByName("hero") || showcase;
-		cxRender(`Глобальні · ${b.label || b.name}`, b.html, [...globals, ...b.styles]);
-	} else if (id.startsWith("b:")) {
-		const b = blockByName(id.slice(2));
-		const usedOn = b.type ? pagesUsing(b.type) : [];
-		ed.append(
-			h("h2", {}, b.label || b.name, h("span", { className: "tag", textContent: b.name })),
-			h("p", { className: "hint", innerHTML: `${b.type ? `Тип блоку <span class="tag">${esc(b.type)}</span> · ` : ""}&lt;${esc(b.tag)}&gt; · стилів: ${b.styles.length}` }),
-		);
-		if (usedOn.length) ed.append(h("div", { className: "used-on" }, h("span", { className: "hint", style: "margin:0", textContent: "На сторінках:" }), ...usedOn.map((p) => h("a", { className: "tag", href: `#/content/pages/${p.id}`, textContent: p.title }))));
-		const tabs = h("div", { className: "tabs" });
-		const body = h("div");
-		const show = (t) => {
-			S.cxTab = t;
-			tabs.querySelectorAll(".tab").forEach((x) => x.classList.toggle("active", x.value === t));
-			body.replaceChildren(t === "html" ? htmlEditor(b) : h("div", {}, ...b.styles.map((n, i) => styleView(n, n === b.name || i === b.styles.length - 1))));
-		};
-		for (const [t, label] of [["styles", "Стилі"], ["html", "HTML"]]) tabs.append(h("button", { type: "button", className: "tab", value: t, textContent: label, onclick: () => show(t) }));
-		ed.append(tabs, body);
-		show(S.cxTab);
-		cxRender(b.label || b.name, b.html, [...globals, ...b.styles]);
-	} else {
-		const n = id.slice(2);
-		const s = C.styles[n];
-		ed.append(h("h2", { textContent: n }), h("p", { className: "hint", textContent: `Група ${s.group} · шари ${s.layers.join(", ")}` }), styleView(n, true));
-		const cp = chromePreview(n);
-		if (cp) cxRender(cp.title, cp.html, cp.styles, cp.opts);
-		else { cxLast = null; $("#cx-title").textContent = "Немає превʼю: стиль не використовується блоками"; }
-	}
-
-	/* панель превʼю */
-	const scheme = $("#cx-scheme"), width = $("#cx-width");
-	scheme.value = S.cxScheme;
-	width.value = S.cxWidth;
-	scheme.onchange = () => {
-		S.cxScheme = scheme.value;
-		localStorage.setItem("cx-scheme", S.cxScheme);
-		const doc = $("#cx-frame").contentDocument;
-		doc.documentElement.className = S.cxScheme;
-		doc.documentElement.style.colorScheme = S.cxScheme;
-	};
-	width.onchange = () => { S.cxWidth = width.value; $("#cx-frame").style.width = S.cxWidth; };
-	$("#cx-theme").onchange = (e) => {
-		S.cxTheme = e.target.checked;
-		$("#cx-frame")._themeSheet?.replaceSync(S.cxTheme ? themeCSS() : "");
-	};
-	$("#cx-open").onclick = () => {
-		if (!cxLast) return toast("Тут немає превʼю", true);
-		const css = bs.exportCSS(uniq(cxLast.styles)) + (cxLast.css ? "\n" + cxLast.css : "") + (S.cxTheme ? "\n" + themeCSS(true) : "");
-		const html = pageHTML({ title: cxLast.title, body: cxLast.html, inlineCSS: css, base: location.href, scheme: S.cxScheme, bare: cxLast.bare });
-		window.open(URL.createObjectURL(new Blob([html], { type: "text/html" })), "_blank");
-	};
+	return cxLoading ??= load().then((m) => (CX = m.default({
+		$, h, bs, C, D, S, esc, ic, toast, touchComp, uniq, blockByName, sortedBlocks, pagesUsing,
+		renderFrame, themeCSS, themeDecls, pageHTML, siteHeader, siteFooter, SITE_CSS,
+		resetPHI: () => { PHI = null; },
+	}))).catch((e) => { cxLoading = null; throw e; });
 }
 
 /* ================= Статичний сайт ================= */
@@ -5972,8 +6181,8 @@ function viewExport() {
 	const item = (x) => `<label class="exp-item"><input type="checkbox" class="checkbox" data-act-input="export-sel" value="${x.id}" ${S.exportSel.has(x.id) ? "checked" : ""}><div><b>${esc(x.file)}</b><small>${esc(x.desc)}</small></div></label>`;
 	return `<div class="page page-narrow">
 		<div class="page-head"><div><h1>Експорт</h1><p>Збирає статичний сайт із <span class="tag">base.json</span> і <span class="tag">components.json</span> у папку <span class="tag">exports/</span>.</p></div>
-			<div class="btn-row">${hasSite ? `<a class="btn" href="exports/index.html" target="_blank">${ic("eye", "i-sm")} Відкрити сайт</a>` : ""}<button class="btn btn-primary" data-act="export-run">${ic(Store.canWrite ? "folderOut" : "download", "i-sm")} ${Store.canWrite ? "Експортувати в exports/" : "Завантажити exports.zip"}</button></div></div>
-		${Store.canWrite ? "" : `<div class="notice"><div><b>Запис у папку недоступний без serve.py</b>Файли зберуться в архів exports.zip. Щоб писати прямо в exports/, відкрийте адмінку через <span class="tag">python3 serve.py</span>.</div></div>`}
+			<div class="btn-row">${hasSite ? `<a class="btn" href="exports/index.html" target="_blank">${ic("eye", "i-sm")} Відкрити сайт</a>` : ""}<button class="btn btn-primary" data-act="export-run">${ic(Store.canWrite ? "folderOut" : "download", "i-sm")} ${Store.canWrite ? (Store.io.kind === "github" ? "Експортувати в exports/ (коміт)" : "Експортувати в exports/") : "Завантажити exports.zip"}</button></div></div>
+		${Store.canWrite ? "" : `<div class="notice"><div><b>Немає сховища для запису</b>Файли зберуться в архів exports.zip. Щоб писати прямо в exports/, запустіть <span class="tag">python3 serve.py</span> або підключіть папку проєкту чи GitHub. Опублікувати сайт на GitHub можна й без цього — кнопкою нижче.</div><a class="btn btn-sm" href="#/settings/storage">Налаштувати</a></div>`}
 		${Store.dirtyAny ? `<div class="notice info"><div><b>Є незбережені зміни</b>Експорт бере поточний стан адмінки, навіть незбережений у файли.</div><button class="btn btn-sm" data-act="save">Зберегти</button></div>` : ""}
 		${(() => {
 			const v = validateSite();
@@ -5992,21 +6201,20 @@ function viewExport() {
 			${EXPORTS.filter((x) => x.group === "extra").map(item).join("")}
 			${S.exportLog ? `<div class="exp-log">${S.exportLog}</div>` : ""}
 		</div>
+		${deployCard()}
 		<h2 class="section-title" style="display:flex;justify-content:space-between;align-items:center;gap:12px">Вміст exports/
 			${Store.server ? `<span class="btn-row"><button class="btn btn-sm" data-act="export-refresh">${ic("refresh", "i-sm")} Оновити</button>${Store.canWrite && ex.length ? `<button class="btn btn-sm btn-danger" data-act="export-clear-now">${ic("trash", "i-sm")} Очистити</button>` : ""}</span>` : ""}</h2>
-		<div class="card">${!Store.server ? empty("folderOut", "Список недоступний", "Без serve.py адмінка не бачить вмісту папки.")
+		<div class="card">${!Store.server ? empty("folderOut", "Список недоступний", "Без сховища (serve.py, папка проєкту чи GitHub) адмінка не бачить вмісту папки.")
 			: ex.length ? `<table class="table"><thead><tr><th>Файл</th><th style="width:110px">Розмір</th><th style="width:200px">Змінено</th></tr></thead><tbody>
-				${ex.map((f) => `<tr><td class="title-cell"><a class="mono" href="exports/${f.path.split("/").map(encodeURIComponent).join("/")}" target="_blank">${esc(f.path)}</a></td><td class="muted">${size(f.size)}</td><td class="muted">${fmtLong(new Date(f.mtime).toISOString())}</td></tr>`).join("")}
+				${ex.map((f) => `<tr><td class="title-cell"><a class="mono" href="exports/${f.path.split("/").map(encodeURIComponent).join("/")}" target="_blank">${esc(f.path)}</a></td><td class="muted">${size(f.size)}</td><td class="muted">${f.mtime ? fmtLong(new Date(f.mtime).toISOString()) : "—"}</td></tr>`).join("")}
 				</tbody></table>`
 			: empty("folderOut", "Папка exports/ порожня", "Оберіть, що експортувати, і натисніть «Експортувати».")}</div>
 	</div>`;
 }
 
-async function runExport() {
+/** Зібрати файли експорту за вибором (S.exportSel) разом із картинками media/. null — не вдалося (уже показано). */
+async function buildExport(log) {
 	const sel = S.exportSel;
-	const log = [];
-	const errs = validateSite().filter((x) => x.level === "error");
-	if (errs.length && !confirm(`У вмісті є помилки (${errs.length}):\n\n${errs.slice(0, 6).map((x) => "• " + x.msg).join("\n")}${errs.length > 6 ? "\n…" : ""}\n\nВсе одно експортувати?`)) return;
 	let files;
 	try {
 		files = EXPORTS.filter((x) => sel.has(x.id) && x.build).flatMap((x) => x.build(sel));
@@ -6014,15 +6222,15 @@ async function runExport() {
 		console.error(e);
 		S.exportLog = esc(`✗ Не вдалося зібрати сайт: ${e.message}`);
 		toast("Експорт не вдався: " + e.message, true);
-		return rerender();
+		rerender();
+		return null;
 	}
 	if (sel.has("media")) {
-		const refs = mediaRefs(files);
-		const got = await Promise.all(refs.map(async (p) => {
+		const got = await Promise.all(mediaRefs(files).map(async (p) => {
 			try {
-				const r = await fetch(p.split("/").map(encodeURIComponent).join("/"), { cache: "no-cache" });
-				if (!r.ok) throw new Error(`HTTP ${r.status}`);
-				return [p, new Uint8Array(await r.arrayBuffer())];
+				const b = await Store.read(p);
+				if (!b) throw new Error("файлу немає");
+				return [p, new Uint8Array(await b.arrayBuffer())];
 			} catch (e) {
 				log.push(`✗ ${p}: ${e.message}`);
 				return null;
@@ -6030,22 +6238,23 @@ async function runExport() {
 		}));
 		files.push(...got.filter(Boolean));
 	}
+	return files;
+}
+const exportErrorsOk = () => {
+	const errs = validateSite().filter((x) => x.level === "error");
+	return !errs.length || confirm(`У вмісті є помилки (${errs.length}):\n\n${errs.slice(0, 6).map((x) => "• " + x.msg).join("\n")}${errs.length > 6 ? "\n…" : ""}\n\nВсе одно експортувати?`);
+};
+
+async function runExport() {
+	const log = [];
+	if (!exportErrorsOk()) return;
+	const files = await buildExport(log);
+	if (!files) return;
 	if (!files.length) return toast("Оберіть хоча б один пункт", true);
 	try {
 		if (Store.canWrite) {
-			if (S.exportClear) {
-				const r = await fetch(API + "export", { method: "DELETE" });
-				const j = await r.json().catch(() => ({}));
-				if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
-				log.push(`очищено exports/: ${j.removed}`);
-			}
-			for (const [path, body] of files) {
-				const type = typeof body === "string" ? "text/plain; charset=utf-8" : "application/octet-stream";
-				const j = await Store.put("export/" + path.split("/").map(encodeURIComponent).join("/"), body, type);
-				log.push(`✓ ${j.path} · ${size(j.size)}`);
-			}
-			await Store.status();
-			toast(`Експортовано ${files.length} ${plural(files.length, "файл", "файли", "файлів")} у exports/`);
+			log.push(...(await Store.writeExports(files, S.exportClear)));
+			toast(`Експортовано ${files.length} ${plural(files.length, "файл", "файли", "файлів")} у exports/ (${Store.where()})`);
 		} else {
 			downloadFile("exports.zip", zip(files.map(([p, t]) => ["exports/" + p, t])));
 			files.forEach(([p]) => log.push(`✓ exports/${p}`));
@@ -6060,17 +6269,218 @@ async function runExport() {
 }
 
 async function clearExports() {
-	if (!confirm("Видалити всі файли з exports/ (крім README.md)?")) return;
+	if (!confirm(`Видалити всі файли з exports/ (крім README.md)${Store.io.kind === "github" ? " окремим комітом" : ""}?`)) return;
 	try {
-		const r = await fetch(API + "export", { method: "DELETE" });
-		const j = await r.json().catch(() => ({}));
-		if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
-		await Store.status();
+		const n = await Store.clearExports();
 		S.exportLog = "";
 		rerender();
-		toast(`Видалено: ${j.removed}`);
+		toast(`Видалено: ${n}`);
 	} catch (e) {
 		toast("Не вдалося очистити: " + e.message, true);
+	}
+}
+
+/* ---------- Публікація сайту на GitHub ----------
+ * Ті самі файли, що й експорт, одним комітом у гілку/теку з налаштувань (типово gh-pages, корінь).
+ * Незмінені файли (той самий git sha) не завантажуються; з mirror видаляються файли, яких більше немає в експорті. */
+const DEPLOY_KEEP = /^(\.github\/|\.gitignore$|\.gitattributes$|CNAME$|README\.md$|LICENSE)/;
+const GH_LAST = "admin:github:last";
+const ghLast = () => { try { return JSON.parse(localStorage.getItem(GH_LAST) || "null"); } catch { return null; } };
+const ghTarget = () => `${GH.repo} → ${GH.siteBranch}${GH.siteDir ? " /" + GH.siteDir : " (корінь)"}`;
+/** Сайт і дані адмінки в одній теці однієї гілки: mirror стер би файли проєкту. */
+const ghClash = () => GH.siteBranch === GH.branch && GH.siteDir === GH.dir;
+
+function deployCard() {
+	const last = ghLast();
+	if (!GH.ready()) return `<div class="card" style="margin-top:16px"><div class="card-head">Публікація на GitHub <span class="badge">не налаштовано</span></div>
+		<div class="card-body" style="display:grid;gap:10px"><div class="hint" style="margin:0">Сайт можна запушити в репозиторій GitHub (наприклад, для GitHub Pages) прямо з браузера, без сервера й git. Потрібні токен і репозиторій.</div>
+		<div><a class="btn btn-sm" href="#/settings/storage">${ic("github", "i-sm")} Налаштувати GitHub</a></div></div></div>`;
+	return `<div class="card" style="margin-top:16px"><div class="card-head">Публікація на GitHub <span class="badge badge-success">${esc(ghTarget())}</span></div>
+		<div class="card-body" style="display:grid;gap:10px">
+			<div class="hint" style="margin:0">Збирає файли, позначені вище, і пушить їх одним комітом у <span class="tag">${esc(GH.repo)}</span>, гілка <span class="tag">${esc(GH.siteBranch)}</span>, тека <span class="tag">/${esc(GH.siteDir)}</span>. Незмінені файли повторно не завантажуються. ${GH.cfg.mirror !== false ? "Файли цієї теки, яких немає в експорті, видаляються (перед цим адмінка покаже список)." : "Старі файли не видаляються."}${S.exportFileLinks ? " <b>Вимкніть «Посилання з index.html в кінці»</b>: на хостингу потрібні звичайні адреси." : ""}</div>
+			${ghClash() && GH.cfg.mirror !== false ? `<div class="notice"><div><b>Сайт і дані адмінки в одній теці гілки «${esc(GH.branch)}»</b>Публікація з видаленням старих файлів стерла б файли проєкту. Вкажіть для сайту окрему гілку (gh-pages) або теку (docs).</div><a class="btn btn-sm" href="#/settings/storage">Змінити</a></div>` : ""}
+			${last ? `<div class="hint" style="margin:0">Остання публікація: ${fmtLong(last.at)} · <a href="${esc(last.url)}" target="_blank" rel="noopener">${esc(String(last.sha).slice(0, 7))}</a> · ${esc(last.target)}${last.pages ? ` · сайт: <a href="${esc(last.pages)}" target="_blank" rel="noopener">${esc(last.pages)}</a>` : ""}</div>` : ""}
+			<div class="btn-row"><button class="btn btn-primary" data-act="gh-deploy" ${S.deploying ? "disabled" : ""}>${ic("github", "i-sm")} ${S.deploying ? "Публікую…" : "Опублікувати на GitHub"}</button><a class="btn btn-ghost btn-sm" href="#/settings/storage">Налаштування</a><span class="hint" id="gh-progress" style="margin:0"></span></div>
+		</div></div>`;
+}
+
+async function deployGitHub() {
+	if (!GH.ready()) { location.hash = "#/settings/storage"; return toast("Спершу вкажіть токен і репозиторій GitHub", true); }
+	const mirror = GH.cfg.mirror !== false;
+	if (mirror && ghClash()) return toast("Сайт і дані адмінки в одній теці однієї гілки — вкажіть для сайту окрему гілку або теку", true);
+	if (!exportErrorsOk()) return;
+	if (S.exportFileLinks && !confirm("Увімкнено «Посилання з index.html в кінці» — це режим для відкриття з диска. На GitHub Pages краще звичайні адреси.\n\nОпублікувати все одно?")) return;
+	const log = [];
+	S.deploying = true;
+	rerender();
+	const prog = (t) => { const el = document.getElementById("gh-progress"); if (el) el.textContent = t; };
+	try {
+		prog("Збираю сайт…");
+		const files = await buildExport(log);
+		if (!files) return;
+		if (!files.length) return toast("Оберіть хоча б один пункт", true);
+		if (GH.cfg.nojekyll !== false) files.push([".nojekyll", ""]);
+		prog("Порівнюю з репозиторієм…");
+		const r = await GH.commit({
+			branch: GH.siteBranch,
+			prefix: GH.siteDir,
+			files,
+			mirror,
+			keep: (p) => DEPLOY_KEEP.test(p),
+			message: String(GH.cfg.message || "").trim() || `Публікація сайту з адмінки · ${new Date().toLocaleString("uk-UA")}`,
+			confirm: ({ deleted }) => !deleted.length || confirm(`У ${ghTarget()} буде видалено ${deleted.length} ${plural(deleted.length, "файл", "файли", "файлів")}, яких немає в експорті:\n\n${deleted.slice(0, 15).join("\n")}${deleted.length > 15 ? "\n…" : ""}\n\nПродовжити?`),
+			progress: (n, t) => prog(`Завантажую файли: ${n} з ${t}…`),
+		});
+		if (r.cancelled) log.push("Публікацію скасовано");
+		else if (!r.commit) { log.push(`✓ Без змін: у ${ghTarget()} уже ця версія сайту`); toast("Без змін: сайт на GitHub уже актуальний"); }
+		else {
+			log.push(`✓ Коміт ${r.commit.slice(0, 7)} у ${ghTarget()}: змінено ${r.changed.length}, видалено ${r.deleted.length}`);
+			r.changed.slice(0, 200).forEach((p) => log.push(`  ↑ ${p}`));
+			r.deleted.slice(0, 200).forEach((p) => log.push(`  ✗ ${p}`));
+			let pages = "";
+			try { pages = (await GH.api("/{repo}/pages")).html_url || ""; } catch {}
+			localStorage.setItem(GH_LAST, JSON.stringify({ sha: r.commit, url: r.url, at: nowISO(), target: ghTarget(), pages }));
+			toast("Сайт опубліковано на GitHub");
+		}
+	} catch (e) {
+		log.push(`✗ ${e.message}`);
+		toast("Публікація не вдалася: " + e.message, true);
+	} finally {
+		S.deploying = false;
+		S.exportLog = log.map(esc).join("<br>");
+		if (location.hash.startsWith("#/export")) rerender();
+	}
+}
+
+/* ---------- Налаштування → Сховище і GitHub ---------- */
+const ghSaved = () => GH.saveCfg();
+function viewStorage() {
+	const mode = storageMode(), c = GH.cfg;
+	const opt = (v, t, d, off) => `<label class="check-row" style="align-items:flex-start;margin-bottom:12px;${off ? "opacity:.55" : ""}"><input type="radio" name="storage" data-act-input="storage-mode" value="${v}" ${mode === v ? "checked" : ""} ${off ? "disabled" : ""} style="margin-top:3px"><div><b style="font-weight:500">${t}</b><div class="hint" style="margin:0">${d}</div></div></label>`;
+	const gin = (label, key, ph, hint = "") => `<div class="field"><label>${label}</label><input class="input mono-input" placeholder="${esc(ph)}" value="${esc(c[key] || "")}" ${bind(c, key, { store: false, after: ghSaved })}>${hint ? `<div class="hint">${hint}</div>` : ""}</div>`;
+	const gsw = (label, key, hint) => `<div class="field"><div class="check-row">${sw(c[key] !== false, bind(c, key, { store: false, after: ghSaved }))} ${label}</div>${hint ? `<div class="hint">${hint}</div>` : ""}</div>`;
+	return `${settingsHead("Сховище і GitHub", "Де адмінка читає й зберігає base.json, components.json, media/ і exports/", false)}
+		<div class="panel"><h3>Сховище даних</h3>
+			<p class="hint" style="margin:0 0 14px">Зараз: <b>${esc(Store.canWrite ? Store.where() : "немає — «Зберегти» завантажує файли")}</b>${Store.ioError ? ` · <span style="color:var(--danger)">${esc(Store.ioError)}</span>` : ""}</p>
+			${opt("auto", "Локальний сервер (serve.py / serve.js)", "Типово. Працює, якщо адмінку відкрито через сервер; без нього — лише читання: «Зберегти» завантажує JSON, експорт — zip.")}
+			${opt("folder", "Папка проєкту на диску — без сервера", FolderIO.supported() ? `Chrome, Edge, Opera. Файли пишуться прямо в обрану папку; адмінку можна відкрити навіть подвійним клацанням (file://).${FolderIO.root ? ` Підключено: <span class="tag">${esc(FolderIO.root.name)}</span>` : ""}` : "Цей браузер не дає доступу до папок на диску (потрібен Chrome, Edge або Opera).", !FolderIO.supported())}
+			${opt("github", "Репозиторій GitHub — без сервера", "Дані читаються з репозиторію, а «Зберегти», завантаження медіа й експорт стають комітами. Працює в будь-якому браузері й з будь-якого хостингу адмінки. Потрібні токен і репозиторій нижче.")}
+			${FolderIO.supported() ? `<div class="btn-row"><button class="btn btn-sm" data-act="folder-pick">${ic("folder", "i-sm")} ${FolderIO.root ? "Обрати іншу папку…" : "Обрати папку проєкту…"}</button></div>` : ""}
+			<div class="hint">Під час перемикання незбережені зміни лишаються чернеткою. Якщо в новому сховищі ще немає base.json і components.json, адмінка запропонує записати туди поточні дані разом із картинками media/.</div>
+		</div>
+		<div class="panel"><h3>GitHub</h3>
+			<div class="field"><label>Персональний токен</label><input class="input mono-input" type="password" autocomplete="off" spellcheck="false" placeholder="github_pat_…" value="${esc(GH.auth.token)}" ${bind(GH.auth, "token", { store: false })}>
+				<div class="hint">Зберігається лише в localStorage цього браузера — у base.json, експорт і репозиторій не потрапляє. Створіть <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">fine-grained токен</a> лише для потрібного репозиторію з правом <span class="tag">Contents: Read and write</span> (і <span class="tag">Pages: Read and write</span>, щоб увімкнути Pages звідси). Будь-який скрипт на цій сторінці бачить токен, тож не додавайте в адмінку чужий код і не лишайте токен на чужому комп'ютері.</div></div>
+			${gin("Репозиторій", "repo", "власник/назва", "Наприклад, <span class=\"tag\">my-name/my-shop</span>. Приватний теж підходить.")}
+			<h3 style="margin-top:20px">Дані адмінки</h3>
+			<div class="two-col">${gin("Гілка", "branch", "main")}${gin("Тека в репозиторії", "dir", "корінь")}</div>
+			<div class="hint" style="margin-top:-6px">Де лежать base.json, components.json і media/ — для сховища «GitHub».</div>
+			<h3 style="margin-top:20px">Публікація сайту</h3>
+			<div class="two-col">${gin("Гілка сайту", "siteBranch", "gh-pages")}${gin("Тека сайту", "siteDir", "корінь", "Для GitHub Pages: корінь або <span class=\"tag\">docs</span>.")}</div>
+			<div class="hint" style="margin:-6px 0 14px">Якщо гілки ще немає, вона створюється порожньою (без історії проєкту) і містить лише сайт.</div>
+			${gsw("Видаляти файли, яких немає в експорті", "mirror", "Щоб на сайті не лишалося видалених сторінок. Зачіпає лише теку сайту; README.md, CNAME, LICENSE, .github/ і файли адмінки не чіпаються. Перед видаленням адмінка покаже список.")}
+			${gsw("Додавати .nojekyll", "nojekyll", "Вимикає обробку Jekyll на GitHub Pages: сайт віддається як є.")}
+			${gin("Повідомлення коміту", "message", "Публікація сайту з адмінки · дата")}
+			${ghClash() ? `<div class="notice"><div><b>Сайт і дані адмінки в одній теці однієї гілки</b>Вкажіть для сайту окрему гілку (gh-pages) або теку (docs), інакше публікація з видаленням стерла б файли проєкту.</div></div>` : ""}
+			<div class="btn-row"><button class="btn btn-sm" data-act="gh-check">${ic("checkCircle", "i-sm")} Перевірити доступ</button><button class="btn btn-sm" data-act="gh-pages">${ic("globe", "i-sm")} Увімкнути GitHub Pages</button><a class="btn btn-sm btn-ghost" href="#/export">${ic("folderOut", "i-sm")} До публікації</a></div>
+			<div class="hint" id="gh-check"></div>
+		</div>`;
+}
+async function ghCheck() {
+	const out = document.getElementById("gh-check");
+	out.textContent = "Перевіряю…";
+	try {
+		const r = await GH.api("/{repo}");
+		const lines = [`✓ ${r.full_name} (${r.private ? "приватний" : "публічний"}) — ${r.permissions?.push ? "є право запису" : "<b>немає права запису</b>"}, основна гілка ${r.default_branch}.`];
+		for (const [label, br, dir] of [["Дані", GH.branch, GH.dir], ["Сайт", GH.siteBranch, GH.siteDir]]) {
+			const h = await GH.head(br);
+			if (!h || h.empty) { lines.push(`${label}: гілки «${br}» ще немає — створиться під час першого запису.`); continue; }
+			if (label === "Дані") {
+				const has = await Promise.all(Object.values(FILES).map(async (n) => [n, !!(await GH.read(br, joinPath(dir, n)))]));
+				lines.push(`Дані: гілка «${br}» є; ${has.map(([n, ok]) => `${n} ${ok ? "✓" : "— немає"}`).join(", ")}.`);
+			} else lines.push(`Сайт: гілка «${br}» є.`);
+		}
+		try {
+			const pg = await GH.api("/{repo}/pages");
+			lines.push(`GitHub Pages: <a href="${esc(pg.html_url)}" target="_blank" rel="noopener">${esc(pg.html_url)}</a> (з ${esc(pg.source?.branch || "?")} ${esc(pg.source?.path || "/")}).`);
+		} catch (e) {
+			lines.push(e.status === 404 ? "GitHub Pages не увімкнено." : `GitHub Pages: ${esc(e.message)}`);
+		}
+		out.innerHTML = lines.join("<br>");
+	} catch (e) {
+		out.textContent = "✗ " + e.message;
+	}
+}
+async function ghEnablePages() {
+	const path = GH.siteDir ? "/" + GH.siteDir : "/";
+	if (path !== "/" && path !== "/docs") return toast("GitHub Pages публікує лише з кореня гілки або з /docs", true);
+	const body = { source: { branch: GH.siteBranch, path } };
+	try {
+		let r;
+		try {
+			r = await GH.api("/{repo}/pages", { method: "POST", body });
+		} catch (e) {
+			if (e.status !== 409) throw e;
+			await GH.api("/{repo}/pages", { method: "PUT", body }); // уже увімкнено — оновити джерело
+			r = await GH.api("/{repo}/pages");
+		}
+		toast(`GitHub Pages: ${r.html_url || "увімкнено"} (з ${GH.siteBranch} ${path})`);
+	} catch (e) {
+		toast(`Не вдалося увімкнути Pages: ${e.message}${e.status === 422 ? ". Спершу опублікуйте сайт, щоб гілка існувала" : ""}`, true);
+	}
+}
+
+/** Файли media/, на які посилаються дані (медіатека, копії, логотип, іконки) — для перенесення в нове сховище. */
+function mediaFiles() {
+	const out = new Set();
+	const add = (src) => { const r = String(src || "").replace(/^\.?\//, ""); if (/^media\/[^/?#]+$/.test(r)) out.add(r); };
+	for (const m of D.media) { add(m.src); Object.values(m.sizes || {}).forEach((v) => add(v.src)); }
+	[D.site.logo, D.site.logoSource, D.site.favicon].forEach(add);
+	Object.entries(D.site.icons || {}).forEach(([k, v]) => k !== "from" && add(v));
+	return [...out];
+}
+/** Записати поточні дані (base.json, components.json, media/) у нове сховище, якщо там їх немає. */
+async function seedStorage(io, label) {
+	const miss = [];
+	for (const n of Object.values(FILES)) if (!(await io.read(n))) miss.push(n);
+	if (!miss.length) return true;
+	if (!confirm(`У ${label} немає ${miss.join(" і ")}.\n\nЗаписати туди поточні дані адмінки разом із картинками media/?`)) return false;
+	toast("Переношу дані…");
+	const files = Object.keys(FILES).filter((k) => miss.includes(FILES[k])).map((k) => [FILES[k], Store.text(k)]);
+	for (const rel of mediaFiles()) {
+		if (await io.read(rel).catch(() => null)) continue;
+		const b = await Store.read(rel).catch(() => null);
+		if (b) files.push([rel, b]);
+	}
+	if (io === GitHubIO) await GH.commit({ branch: GH.branch, prefix: GH.dir, files, message: "Адмінка: перенесено дані сайту" });
+	else for (const [rel, body] of files) await io.write(rel, body);
+	return true;
+}
+async function setStorage(mode) {
+	try {
+		if (mode === "folder") {
+			if (!FolderIO.root && (await FolderIO.open(true)) !== true) await FolderIO.pick();
+			if (!(await seedStorage(FolderIO, `папці «${FolderIO.root.name}»`))) return rerender();
+		}
+		if (mode === "github") {
+			if (!GH.ready()) { toast("Спершу вкажіть токен і репозиторій GitHub нижче", true); return rerender(); }
+			toast("Перевіряю репозиторій…");
+			if (!(await seedStorage(GitHubIO, `${GH.repo} (${GH.branch}${GH.dir ? " /" + GH.dir : ""})`))) return rerender();
+		}
+		if (mode === "auto") localStorage.removeItem(STORAGE_KEY);
+		else localStorage.setItem(STORAGE_KEY, mode);
+		location.reload();
+	} catch (e) {
+		if (e.name !== "AbortError") toast(e.message, true);
+		rerender();
+	}
+}
+async function pickFolder() {
+	try {
+		await FolderIO.pick();
+		await setStorage("folder");
+	} catch (e) {
+		if (e.name !== "AbortError") toast(e.message, true);
 	}
 }
 

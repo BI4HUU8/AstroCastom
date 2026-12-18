@@ -720,6 +720,19 @@ a.pill--raised:hover { box-shadow: var(--shadow-card-hover); } }
   .product-faq details p { margin: 10px 0 0; }
   .product-thumbs { --cols: 5; --cols-md: 5; --cols-sm: 4; --gap: 10px; }
   .product-thumbs button { padding: 0; border: 0; cursor: pointer; width: 100%; }
+  .product-thumbs button[aria-current="true"] { outline: 2px solid var(--color-brand, currentColor); outline-offset: 2px; }
+  .product-zoom { display: block; cursor: zoom-in; }
+  .lightbox { position: fixed; inset: 0; z-index: 1000; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; background: rgb(0 0 0 / .92); color: #fff; }
+  .lightbox[hidden] { display: none; }
+  .lightbox__stage { margin: 0; height: 100dvh; display: grid; place-items: center; padding: 56px 8px; }
+  .lightbox__stage img { max-width: 100%; max-height: 100%; object-fit: contain; transition: opacity .2s; }
+  .lightbox.is-loading .lightbox__stage img { opacity: .35; }
+  .lightbox__nav, .lightbox__close { width: 46px; height: 46px; margin: 0 12px; border: 0; border-radius: 999px; background: rgb(255 255 255 / .14); color: #fff; font-size: 30px; line-height: 1; cursor: pointer; }
+  .lightbox__nav:hover, .lightbox__close:hover { background: rgb(255 255 255 / .26); }
+  .lightbox__nav[hidden] { display: block; visibility: hidden; }
+  .lightbox__close { position: absolute; inset-block-start: 12px; inset-inline-end: 12px; margin: 0; }
+  .lightbox__count { position: absolute; inset-inline: 0; inset-block-end: 14px; margin: 0; text-align: center; font-size: 14px; opacity: .8; }
+  @media (max-width: 640px) { .lightbox { grid-template-columns: minmax(0, 1fr); } .lightbox__nav { position: absolute; inset-block-start: 50%; translate: 0 -50%; z-index: 1; } .lightbox__prev { inset-inline-start: 0; } .lightbox__next { inset-inline-end: 0; } }
   .html-block { display: block; width: 100%; min-height: 80px; border: 0; }
   .site-404 { text-align: center; }
   .site-404 .row { justify-content: center; }
@@ -742,4 +755,7 @@ a.pill--raised:hover { box-shadow: var(--shadow-card-hover); } }
   --color-accent: light-dark(#c86d05, #fbbf24);
   --font-weight-heading: 400;
   --font-weight-display: 400;
+  --font-size-nav: 15.5px;
+  --nav-text-transform: uppercase;
+  --nav-letter-spacing: 0.06em;
 }

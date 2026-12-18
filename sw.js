@@ -8,6 +8,7 @@ const SHELL = [
   './',
   './index.html',
   './admin.html',
+  './compon.js',
   './base.json',
   './components.json',
   './astro/runtime.js',

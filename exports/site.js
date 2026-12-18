@@ -79,12 +79,87 @@
 			b._t = setTimeout(() => (b.textContent = b.dataset.label), 1600);
 			return;
 		}
+		const zoom = e.target.closest("[data-gallery-zoom]");
+		if (zoom) {
+			e.preventDefault();
+			const box = zoom.closest(".product-detail") || document;
+			const ths = $$("[data-gallery-thumb]", box);
+			const list = ths.length
+				? ths.map((t) => ({ src: t.dataset.full, alt: (t.querySelector("img") || {}).alt || "" }))
+				: [{ src: zoom.getAttribute("href"), alt: (zoom.querySelector("img") || {}).alt || "" }];
+			openLightbox(list, +zoom.dataset.i || 0, zoom);
+			return;
+		}
 		const th = e.target.closest("[data-gallery-thumb]");
 		if (th) {
-			const main = th.closest(".product-detail")?.querySelector("[data-gallery-main]"), img = th.querySelector("img");
-			if (main && img) { main.src = img.src; main.alt = img.alt; }
+			const box = th.closest(".product-detail"), main = box?.querySelector("[data-gallery-main]"), img = th.querySelector("img");
+			if (main && img) {
+				main.removeAttribute("srcset");
+				main.src = th.dataset.md || img.currentSrc || img.src;
+				main.alt = img.alt;
+				const z = main.closest("[data-gallery-zoom]");
+				if (z) { if (th.dataset.full) z.href = th.dataset.full; z.dataset.i = th.dataset.i || 0; }
+				$$("[data-gallery-thumb]", box).forEach((t) => (t === th ? t.setAttribute("aria-current", "true") : t.removeAttribute("aria-current")));
+			}
 		}
 	});
+
+	/* Повноекранний слайдер: великі файли (до 3000 px) вантажаться лише тут, по одному */
+	let lb = null, lbList = [], lbI = 0, lbBack = null, lbX = null;
+	function lbShow(i) {
+		lbI = (i + lbList.length) % lbList.length;
+		const it = lbList[lbI], img = lb.querySelector("img");
+		lb.classList.add("is-loading");
+		img.onload = img.onerror = () => lb.classList.remove("is-loading");
+		img.src = it.src;
+		img.alt = it.alt;
+		lb.querySelector(".lightbox__count").textContent = lbList.length > 1 ? lbI + 1 + " / " + lbList.length : "";
+		lb.querySelectorAll(".lightbox__nav").forEach((b) => (b.hidden = lbList.length < 2));
+	}
+	function lbClose() {
+		if (!lb || lb.hidden) return;
+		lb.hidden = true;
+		lb.querySelector("img").removeAttribute("src");
+		root.style.overflow = "";
+		if (lbBack) lbBack.focus();
+	}
+	function openLightbox(list, i, from) {
+		if (!lb) {
+			lb = document.createElement("div");
+			lb.className = "lightbox";
+			lb.hidden = true;
+			lb.setAttribute("role", "dialog");
+			lb.setAttribute("aria-modal", "true");
+			lb.setAttribute("aria-label", "Фото товару");
+			lb.innerHTML = '<button type="button" class="lightbox__nav lightbox__prev" aria-label="Попереднє фото">‹</button><figure class="lightbox__stage"><img alt=""></figure><button type="button" class="lightbox__nav lightbox__next" aria-label="Наступне фото">›</button><button type="button" class="lightbox__close" aria-label="Закрити">×</button><p class="lightbox__count"></p>';
+			document.body.appendChild(lb);
+			lb.addEventListener("click", (e) => {
+				if (e.target.closest(".lightbox__prev")) lbShow(lbI - 1);
+				else if (e.target.closest(".lightbox__next")) lbShow(lbI + 1);
+				else if (e.target.closest(".lightbox__close") || e.target === lb || e.target.classList.contains("lightbox__stage")) lbClose();
+			});
+			lb.addEventListener("touchstart", (e) => (lbX = e.touches[0].clientX), { passive: true });
+			lb.addEventListener("touchend", (e) => {
+				if (lbX == null || lbList.length < 2) return;
+				const dx = e.changedTouches[0].clientX - lbX;
+				lbX = null;
+				if (Math.abs(dx) > 40) lbShow(lbI + (dx < 0 ? 1 : -1));
+			});
+			document.addEventListener("keydown", (e) => {
+				if (!lb || lb.hidden) return;
+				if (e.key === "Escape") lbClose();
+				else if (e.key === "ArrowLeft") lbShow(lbI - 1);
+				else if (e.key === "ArrowRight") lbShow(lbI + 1);
+			});
+		}
+		lbList = list.filter((x) => x.src);
+		if (!lbList.length) return;
+		lbBack = from || null;
+		lb.hidden = false;
+		root.style.overflow = "hidden";
+		lbShow(i || 0);
+		lb.querySelector(".lightbox__close").focus();
+	}
 
 	if (cart) {
 		cart.addEventListener("click", (e) => {
