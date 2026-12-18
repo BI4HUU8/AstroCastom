@@ -3411,7 +3411,7 @@ async function importTheme() {
 const SETTINGS = [
 	["Сайт", [["general", "globe", "Загальні", "Ідентичність сайту, логотип, favicon та налаштування читання"], ["social", "share", "Соціальні посилання", "Посилання на профілі в соцмережах"]]],
 	["SEO · AEO · GEO", [["audit", "checkCircle", "SEO-аудит", "Перевірка заголовків, розмітки, локації та AI-готовності сайту"], ["seo", "search", "SEO", "Заголовки, шаблони, мови, індексація та верифікація"], ["business", "globe", "Бізнес і локація", "Адреса, телефон, години роботи й координати для Google та AI"], ["ai", "database", "AI-пошук: llms.txt і боти", "llms.txt, правила для AI-ботів у robots.txt, фід товарів"], ["redirects", "link", "Редіректи", "Старі адреси, що ведуть на нові"], ["analytics", "plug", "Аналітика та IndexNow", "GA4, GTM, Meta Pixel й швидка індексація"]]],
-	["Магазин", [["crm", "external", "CRM і замовлення", "Адреса CRM і API, куди кошик надсилає замовлення"]]],
+	["Магазин", [["crm", "external", "CRM і замовлення", "Адреса CRM і API, куди кошик надсилає замовлення"], ["checkout", "cart", "Доставка й оплата", "Способи доставки (Нова Пошта, кур'єр, самовивіз) і оплати, які покупець обирає в кошику"]]],
 	["Сховище і публікація", [["storage", "database", "Сховище і GitHub", "Де зберігаються файли (сервер, папка на диску чи GitHub), токен GitHub і публікація сайту"]]],
 ];
 /* ---------- Екрани SEO · AEO · GEO ---------- */
@@ -3519,12 +3519,18 @@ const SETTINGS_VIEWS = {
 		<div class="panel"><h3>Фід товарів для Google Merchant Center</h3>
 			${sfSw("Створювати feed.xml", S, "feed", true, "RSS-фід у форматі Google: ціна, наявність, фото, бренд, MPN. Додайте адресу <span class=\"tag\">/feed.xml</span> у Merchant Center як запланований файл.")}</div>`; },
 
-	analytics: () => { const a = (D.site.analytics ??= {}), S = (D.site.seo ??= {}); return `${settingsHead("Аналітика та IndexNow", "Лічильники й швидка передача нових адрес пошуковикам")}
+	analytics: () => { const a = (D.site.analytics ??= {}), S = (D.site.seo ??= {}), CB = (D.site.consent ??= {}); return `${settingsHead("Аналітика та IndexNow", "Лічильники й швидка передача нових адрес пошуковикам")}
+		<div class="notice ${consentOn() ? "" : "info"}" style="margin-bottom:16px"><div><b>При використанні GA4, GTM і Meta Pixel на сайті буде «Банер згоди на cookie»!</b>${consentOn() ? "Лічильник задано, тож банер з'явиться на всіх сторінках експорту." : "Зараз лічильників немає, банера на сайті теж немає."} Лічильники завантажуються лише після того, як відвідувач натисне «Прийняти»; після «Відхилити» вони не вмикаються, а їхні cookie видаляються. Змінити вибір можна кнопкою «Налаштування cookie» в підвалі.</div></div>
 		<div class="panel"><h3>Лічильники</h3>
 			${sfIn("Google Analytics 4 (ID вимірювання)", a, "ga4", { ph: "G-XXXXXXXXXX", mono: true, max: 260 })}
 			${sfIn("Google Tag Manager (ID контейнера)", a, "gtm", { ph: "GTM-XXXXXXX", mono: true, max: 260 })}
 			${sfIn("Meta Pixel (ID)", a, "metaPixel", { ph: "1234567890", mono: true, max: 260 })}
-			<div class="hint">Скрипти додаються в &lt;head&gt; усіх сторінок експорту. Якщо потрібна згода на cookie, підключайте лічильники через GTM із банером згоди.</div></div>
+			<div class="hint">Скрипти додаються на всі сторінки експорту, але запускаються тільки після згоди в банері cookie. У GTM згода передається як Consent Mode (усі сигнали «granted»).</div></div>
+		<div class="panel"><h3>Банер згоди на cookie</h3>
+			${sfArea("Текст банера", CB, "text", { ph: consentDefaultText(), h: 70, hint: "Порожньо — типовий текст із назвами ваших лічильників." })}
+			<div class="two-col">${sfIn("Кнопка «Прийняти»", CB, "accept", { ph: "Прийняти" })}${sfIn("Кнопка «Відхилити»", CB, "decline", { ph: "Відхилити" })}</div>
+			<div class="two-col">${sfIn("Посилання на політику конфіденційності", CB, "policyUrl", { ph: "/privacy", mono: true })}${sfIn("Текст посилання", CB, "policyLabel", { ph: "Докладніше" })}</div>
+			${sfIn("Кнопка в підвалі", CB, "settingsLabel", { ph: "Налаштування cookie", max: 320, hint: "Відкриває банер знову, щоб змінити вибір." })}</div>
 		<div class="panel"><h3>IndexNow</h3>
 			<div class="field"><label>Ключ</label><div class="btn-row"><input class="input mono-input" style="max-width:360px" value="${esc(S.indexNowKey)}" ${bind(S, "indexNowKey")}><button class="btn btn-sm" data-act="run" ${pick(() => (S.indexNowKey = randHex(32)))}>Згенерувати</button></div>
 			<div class="hint">Експорт створить файл <span class="tag">${esc(S.indexNowKey || "ключ")}.txt</span> у корені сайту — так пошуковики перевіряють власника. Після публікації натисніть «Надіслати»: Bing та інші системи швидше підхоплять нові сторінки.</div></div>
@@ -3665,10 +3671,69 @@ function viewSettingsPage(id) {
 		crm: () => `${settingsHead("CRM і замовлення", "Адреса CRM і API, куди кошик надсилає замовлення")}
 			<div class="panel"><div class="field"><label>Адреса CRM</label><input class="input mono-input" placeholder="https://crm.example.com" value="${esc(D.site.crmUrl)}" ${bind(D.site, "crmUrl")}><div class="hint">Відкривається за пунктом «CRM» у меню зліва. Замовлення приходять туди, а не в адмінку.${D.site.crmUrl ? "" : " Порожньо — береться адреса з API замовлень."}</div></div>
 			<div class="field" style="margin:0"><label>Адреса API замовлень</label><input class="input mono-input" value="${esc(D.site.orderApiUrl)}" ${bind(D.site, "orderApiUrl")}><div class="hint">Повна URL-адреса, на яку кошик надсилає замовлення (POST).</div></div></div>`,
+		checkout: viewCheckout,
 
 		storage: viewStorage,
 	};
 	return `<div class="page page-narrow">${(S2[id] || SETTINGS_VIEWS[id] || viewNotFound)()}</div>`;
+}
+
+/* ---------- Доставка й оплата (кошик сайту) ----------
+ * D.site.checkout = { delivery: [{ id, type, label, note, enabled }], payment: [{ id, label, note, enabled }],
+ *                     deliveryHeading, paymentHeading, separateFields }
+ * Тип доставки визначає, які поля питати в покупця: [тип, назва, поля, підпис поля «branch»]. */
+const DELIVERY_TYPES = [
+	["np_branch", "Нова Пошта: відділення", ["city", "branch"], "Номер відділення"],
+	["np_postomat", "Нова Пошта: поштомат", ["city", "branch"], "Номер поштомату"],
+	["address", "Адресна доставка (кур'єр)", ["city", "address"], ""],
+	["ukrposhta", "Укрпошта", ["city", "branch"], "Індекс або номер відділення"],
+	["pickup", "Самовивіз (без адреси)", [], ""],
+];
+const deliveryType = (t) => DELIVERY_TYPES.find((x) => x[0] === t) || DELIVERY_TYPES[0];
+const checkoutOn = (list) => (list || []).filter((x) => x.enabled !== false && has(x.label));
+const checkoutDefaults = () => ({
+	delivery: [
+		{ id: "np-branch", type: "np_branch", label: "Нова Пошта — відділення", note: "Вартість — за тарифами перевізника", enabled: true },
+		{ id: "np-postomat", type: "np_postomat", label: "Нова Пошта — поштомат", note: "", enabled: true },
+		{ id: "np-courier", type: "address", label: "Кур'єр Нової Пошти", note: "Доставка за адресою", enabled: true },
+		{ id: "pickup", type: "pickup", label: "Самовивіз", note: "", enabled: false },
+	],
+	payment: [
+		{ id: "cod", label: "Накладений платіж", note: "Оплата при отриманні, комісія — за тарифами перевізника", enabled: true },
+		{ id: "card", label: "Передоплата на карту", note: "Реквізити надішлемо після підтвердження замовлення", enabled: true },
+	],
+});
+
+function viewCheckout() {
+	const C = (D.site.checkout ??= {}), DL = (C.delivery ??= []), PL = (C.payment ??= []);
+	const move = (list, i, d) => { const j = i + d; if (j < 0 || j >= list.length) return; [list[i], list[j]] = [list[j], list[i]]; };
+	const row = (list, x, i, kind) => `<div style="border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-bottom:8px">
+		<div class="btn-row" style="align-items:center;flex-wrap:nowrap">
+			<span title="Показувати в кошику">${sw(x.enabled !== false, bind(x, "enabled"))}</span>
+			<input class="input" style="flex:1;min-width:0" placeholder="Назва, яку бачить покупець" value="${esc(x.label)}" ${bind(x, "label")}>
+			${kind === "delivery" ? `<select class="select" style="max-width:240px" title="Які поля питати в покупця" ${bind(x, "type")}>${DELIVERY_TYPES.map(([v, t]) => `<option value="${v}" ${deliveryType(x.type)[0] === v ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>` : ""}
+			<button class="btn btn-ghost btn-sm btn-icon" title="Вище" data-act="run" ${pick(() => move(list, i, -1))} ${i ? "" : "disabled"}>${ic("arrowUp", "i-sm")}</button>
+			<button class="btn btn-ghost btn-sm btn-icon" title="Нижче" data-act="run" ${pick(() => move(list, i, 1))} ${i < list.length - 1 ? "" : "disabled"}>${ic("arrowDown", "i-sm")}</button>
+			<button class="btn btn-ghost btn-sm btn-icon" title="Видалити" data-act="run" ${pick(() => list.splice(i, 1))}>${ic("x", "i-sm")}</button>
+		</div>
+		<input class="input" style="margin-top:8px" placeholder="Пояснення під назвою (необов'язково): ціна, терміни, комісія" value="${esc(x.note)}" ${bind(x, "note")}>
+	</div>`;
+	const fill = !DL.length && !PL.length ? `<div class="btn-row" style="margin-bottom:12px"><button class="btn btn-sm" data-act="run" ${pick(() => Object.assign(C, checkoutDefaults()))}>${ic("plus", "i-sm")} Заповнити типовими (Нова Пошта, кур'єр, накладений платіж, карта)</button></div>` : "";
+	const types = DELIVERY_TYPES.map(([, t, f, bl]) => `<span class="tag">${esc(t)}</span> — ${f.length ? f.map((k) => ({ city: "місто", branch: bl.toLowerCase(), address: "адреса" })[k]).join(", ") : "без полів"}`).join("<br>");
+	return `${settingsHead("Доставка й оплата", "Способи доставки й оплати, які покупець обирає в кошику")}
+		${fill}
+		<div class="panel"><h3>Доставка</h3>
+			${sfIn("Заголовок у кошику", C, "deliveryHeading", { ph: "Доставка", max: 320 })}
+			${DL.map((x, i) => row(DL, x, i, "delivery")).join("")}
+			<button class="btn btn-sm" data-act="run" ${pick(() => DL.push({ id: "d-" + randHex(6), type: "np_branch", label: "", note: "", enabled: true }))}>${ic("plus", "i-sm")} Додати спосіб доставки</button>
+			<div class="hint" style="margin-top:10px">Тип визначає, що кошик питає в покупця:<br>${types}</div></div>
+		<div class="panel"><h3>Оплата</h3>
+			${sfIn("Заголовок у кошику", C, "paymentHeading", { ph: "Оплата", max: 320 })}
+			${PL.map((x, i) => row(PL, x, i, "payment")).join("")}
+			<button class="btn btn-sm" data-act="run" ${pick(() => PL.push({ id: "p-" + randHex(6), label: "", note: "", enabled: true }))}>${ic("plus", "i-sm")} Додати спосіб оплати</button></div>
+		<div class="panel"><h3>Що отримує CRM</h3>
+			${sfSw("Надсилати окремими полями <span class=\"tag\">delivery</span> і <span class=\"tag\">payment</span>", C, "separateFields", true, "Доставка й оплата завжди дописуються текстом у <span class=\"tag\">notes</span> замовлення. Вимкніть окремі поля, якщо API замовлень відхиляє невідомі поля.")}
+			<div class="hint">Якщо жодного способу не ввімкнено, кошик виглядає як раніше. Вимкнений перемикач ховає спосіб з кошика, не видаляючи його. Після змін зробіть «Експорт».</div></div>`;
 }
 
 function viewNotFound() {
@@ -5196,7 +5261,7 @@ ${has(v.payment_note) ? `<p class="meta">${brText(v.payment_note)}</p>` : ""}${d
 	},
 	shop_cart(v, ctx) {
 		const L = (k, d) => esc(has(v[k]) ? v[k] : d);
-		return `<section class="wrap sec shop-cart" data-cart data-api="${esc(D.site.orderApiUrl || "")}" data-each="${L("each_label", "за шт.")}" data-remove="${L("remove_label", "Видалити")}" data-success="${L("success_message", "Замовлення прийнято!")}" data-ref="${L("reference_label", "Номер замовлення:")}" data-error="${L("error_message", "Не вдалося надіслати замовлення. Спробуйте ще раз.")}" data-price-changed="${L("price_changed_message", "Ціни змінилися. Перевірте суму й надішліть ще раз.")}">
+		return `<section class="wrap sec shop-cart" data-cart data-api="${esc(D.site.orderApiUrl || "")}" data-order-fields="${D.site.checkout?.separateFields === false ? "0" : "1"}"data-each="${L("each_label", "за шт.")}" data-remove="${L("remove_label", "Видалити")}" data-success="${L("success_message", "Замовлення прийнято!")}" data-ref="${L("reference_label", "Номер замовлення:")}" data-error="${L("error_message", "Не вдалося надіслати замовлення. Спробуйте ще раз.")}" data-price-changed="${L("price_changed_message", "Ціни змінилися. Перевірте суму й надішліть ще раз.")}">
 <h1 class="display d3">${esc(ctx.page?.title || "Кошик")}</h1>
 <div class="shop-cart__empty" data-cart-empty><p>${L("empty_text", "Ваш кошик порожній.")} ${has(v.empty_link_label) ? `<a href="${esc(v.empty_link_url || "/")}">${esc(v.empty_link_label)}</a>` : ""}</p></div>
 <p class="lead" data-cart-done hidden></p>
@@ -5211,7 +5276,7 @@ ${has(v.payment_note) ? `<p class="shop-cart__payment-note">${brText(v.payment_n
 <label><span>${L("email_label", "Email")} <span class="shop-cart__optional">${L("optional_label", "(необов'язково)")}</span></span><input name="email" type="email" autocomplete="email"></label>
 <label><span>${L("messenger_label", "Месенджер")} <span class="shop-cart__optional">${L("optional_label", "(необов'язково)")}</span></span><select name="messenger"><option value="">—</option><option>Telegram</option><option>Viber</option><option>WhatsApp</option><option>Signal</option></select></label>
 <label data-messenger-contact hidden>${L("messenger_contact_label", "Логін у месенджері")}<input name="messengerContact" autocomplete="off" placeholder="@login"></label>
-<div class="shop-cart__honeypot" aria-hidden="true"><label>Website<input name="website" tabindex="-1" autocomplete="off"></label></div>
+${checkoutHTML()}<div class="shop-cart__honeypot" aria-hidden="true"><label>Website<input name="website" tabindex="-1" autocomplete="off"></label></div>
 <button class="btn btn--lg" type="submit">${L("submit_label", "Надіслати замовлення")}</button>
 <p class="shop-cart__status" data-cart-status role="status"></p>
 </form></div></section>`;
@@ -5305,7 +5370,7 @@ function siteFooter(ctx) {
 	return `<footer class="site-footer ${style}">${extra ? `<div class="footer__blocks">${extra}</div>` : ""}<div class="wrap">
 <div class="footer__grid"><div class="footer__brand"><a class="footer__logo" href="/">${logo}</a>${has(tagline) ? `<p class="footer__tagline">${brText(tagline)}</p>` : ""}${soc.length ? `<div class="footer__social">${soc.map((s) => `<a href="${esc(s.u)}" aria-label="${esc(s.label)}" target="_blank" rel="noopener">${icon(s.k)}</a>`).join("")}</div>` : ""}</div>
 ${cols.map((m) => `<div><h2 class="footer__heading">${esc(m.label)}</h2><ul class="footer__links" role="list">${menuItems(m.name).map((i) => `<li><a class="footer__link" href="${esc(i.url)}">${esc(i.label)}</a>${i.children.length ? `<ul class="footer__sub" role="list">${i.children.map((c) => `<li><a class="footer__link" href="${esc(c.url)}">${esc(c.label)}</a></li>`).join("")}</ul>` : ""}</li>`).join("")}</ul></div>`).join("\n")}</div>
-<div class="footer__legal"><p>${esc(copy)}</p>${switcher}${fv.show_powered_by ? '<p class="footer__powered">Працює на AstroCastom</p>' : ""}</div>
+<div class="footer__legal"><p>${esc(copy)}</p>${consentOn() ? `<button type="button" class="footer__cookie" data-consent="open">${esc(has(D.site.consent?.settingsLabel) ? D.site.consent.settingsLabel : "Налаштування cookie")}</button>` : ""}${switcher}${fv.show_powered_by ? '<p class="footer__powered">Працює на AstroCastom</p>' : ""}</div>
 </div>${fv.show_wordmark !== false && title ? `<div class="footer__wordmark" aria-hidden="true" style="--wordmark-length: ${Math.max(3, [...title].length)}">${esc(title)}</div>` : ""}</footer>`;
 }
 
@@ -5415,11 +5480,31 @@ ${body}
 </main>
 ${siteFooter(ctx)}
 ${[...ctx.scripts].join("\n")}
-<${SC} src="/site.js" defer></${SC}>
+${cookieBanner()}<${SC} src="/site.js" defer></${SC}>
 </body>
 </html>
 `;
 	return localize(html, ctx);
+}
+
+/** Доставка й оплата у формі кошика (Налаштування → Доставка й оплата). Порожньо, якщо нічого не ввімкнено. */
+function checkoutHTML() {
+	const C = D.site.checkout || {}, dl = checkoutOn(C.delivery), pl = checkoutOn(C.payment);
+	const choice = (name, x, one, extra = "") => `<label class="shop-cart__choice"><input type="radio" name="${name}" value="${esc(x.id || x.label)}" data-label="${esc(x.label)}" ${extra}required${one ? " checked" : ""}><span><b>${esc(x.label)}</b>${has(x.note) ? `<small>${esc(x.note)}</small>` : ""}</span></label>`;
+	let out = "";
+	if (dl.length) out += `<fieldset class="shop-cart__choices" data-delivery><legend>${esc(has(C.deliveryHeading) ? C.deliveryHeading : "Доставка")}</legend>
+${dl.map((x) => { const [type, , f, bl] = deliveryType(x.type); return choice("delivery", x, dl.length === 1, `data-type="${type}" data-fields="${f.join(",")}" data-branch-label="${esc(bl)}" `); }).join("\n")}
+<div class="shop-cart__delivery-fields">
+<label data-dfield="city" hidden>Місто<input name="city" autocomplete="address-level2" placeholder="Київ"></label>
+<label data-dfield="branch" hidden><span data-branch-label>Номер відділення</span><input name="branch" autocomplete="off"></label>
+<label data-dfield="address" hidden>Вулиця, будинок, квартира<input name="address" autocomplete="street-address"></label>
+</div></fieldset>
+`;
+	if (pl.length) out += `<fieldset class="shop-cart__choices" data-payment><legend>${esc(has(C.paymentHeading) ? C.paymentHeading : "Оплата")}</legend>
+${pl.map((x) => choice("payment", x, pl.length === 1)).join("\n")}
+</fieldset>
+`;
+	return out;
 }
 
 /** Додаткові стилі для розмітки, якої немає серед блоків (сторінка товару, кошик, HTML-блок). */
@@ -5472,6 +5557,23 @@ const SITE_CSS = `
   .nav__panel-sub { display: grid; padding-inline-start: 14px; }
   .nav__panel-sub a { min-height: 42px; color: var(--color-text-secondary); }
   .footer__sub { display: grid; gap: 8px; margin-block-start: 8px; padding-inline-start: 12px; }
+  .shop-cart__form label[hidden] { display: none; }
+  .shop-cart__form select { border: 1px solid var(--color-border); border-radius: 12px; background: var(--color-surface); color: inherit; padding: 10px 14px; font: inherit; }
+  .shop-cart__choices { display: grid; gap: 10px; min-width: 0; margin: 0; padding: 0; border: 0; }
+  .shop-cart__choices legend { padding: 0; margin-block-end: 10px; font-weight: 600; }
+  .shop-cart__form .shop-cart__choice { display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px; border: 1px solid var(--color-border); border-radius: 12px; background: var(--color-surface); font-size: var(--fs-sm, 14px); cursor: pointer; }
+  .shop-cart__form .shop-cart__choice:has(input:checked) { border-color: var(--color-brand, currentColor); box-shadow: inset 0 0 0 1px var(--color-brand, currentColor); }
+  .shop-cart__form .shop-cart__choice input { flex: none; width: auto; margin: 3px 0 0; padding: 0; border: 0; background: none; accent-color: var(--color-brand, currentColor); }
+  .shop-cart__choice > span { display: grid; gap: 2px; }
+  .shop-cart__choice small { color: var(--color-muted, inherit); }
+  .shop-cart__delivery-fields { display: grid; gap: 12px; }
+  .shop-cart__delivery-fields:not(:has(label:not([hidden]))) { display: none; }
+  .cookie-banner { position: fixed; z-index: 900; inset-inline: 16px; inset-block-end: 16px; max-width: 560px; margin-inline: auto; display: grid; gap: 12px; padding: 16px 18px; border: 1px solid var(--color-border); border-radius: var(--radius-lg, 16px); background: var(--color-surface); color: var(--color-text); box-shadow: 0 10px 40px rgb(0 0 0 / .18); font-size: var(--fs-sm, 14px); }
+  .cookie-banner[hidden] { display: none; }
+  .cookie-banner__text { margin: 0; }
+  .cookie-banner__text a { color: inherit; text-decoration: underline; }
+  .cookie-banner__btns { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+  .footer__cookie { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; opacity: .8; }
 }
 `;
 
@@ -5651,6 +5753,23 @@ function siteRuntime() {
 		const form = cart.querySelector("[data-cart-form]");
 		const msel = form?.querySelector("[name=messenger]"), mbox = form?.querySelector("[data-messenger-contact]");
 		msel?.addEventListener("change", () => { mbox.hidden = !msel.value; });
+		// Доставка: показуємо лише поля обраного способу (місто, відділення, адреса)
+		const dset = form?.querySelector("[data-delivery]");
+		const dpick = () => form.querySelector("[name=delivery]:checked");
+		const dfields = (r) => (r ? (r.dataset.fields || "").split(",").filter(Boolean) : []);
+		const syncDelivery = () => {
+			if (!dset) return;
+			const r = dpick(), f = dfields(r);
+			$$("[data-dfield]", dset).forEach((l) => {
+				const on = f.includes(l.dataset.dfield);
+				l.hidden = !on;
+				l.querySelector("input").required = on;
+			});
+			const bl = dset.querySelector("[data-branch-label]");
+			if (bl && r && r.dataset.branchLabel) bl.textContent = r.dataset.branchLabel;
+		};
+		dset?.addEventListener("change", syncDelivery);
+		syncDelivery();
 		form?.addEventListener("submit", async (e) => {
 			e.preventDefault();
 			const L = cart.dataset, st = cart.querySelector("[data-cart-status]"), btn = form.querySelector("[type=submit]");
@@ -5662,13 +5781,25 @@ function siteRuntime() {
 			const phone = String(fd.get("phone") || "").trim();
 			if (phone.replace(/\D/g, "").length < 10) { st.textContent = L.phoneError || "Вкажіть телефон (мінімум 10 цифр)."; btn.disabled = false; return; }
 			const email = String(fd.get("email") || "").trim(), messenger = String(fd.get("messenger") || "").trim(), mc = String(fd.get("messengerContact") || "").trim();
-			const payload = { name: fd.get("name"), phone };
+			const payload = { name: fd.get("name"), phone }, notes = [], sep = L.orderFields !== "0";
 			if (email) payload.email = email;
 			if (messenger) {
 				payload.messenger = messenger;
 				payload.messengerContact = mc || null;
-				payload.notes = "Зв'язок: " + messenger + (mc ? " (" + mc + ")" : "");
+				notes.push("Зв'язок: " + messenger + (mc ? " (" + mc + ")" : ""));
 			}
+			const dr = dpick(), pr = form.querySelector("[name=payment]:checked");
+			if (dr) {
+				const d = { method: dr.dataset.label, type: dr.dataset.type };
+				dfields(dr).forEach((k) => { const v = String(fd.get(k) || "").trim(); if (v) d[k] = v; });
+				if (sep) payload.delivery = d;
+				notes.push("Доставка: " + [d.method, d.city, d.branch && (dr.dataset.branchLabel || "Відділення") + ": " + d.branch, d.address].filter(Boolean).join(", "));
+			}
+			if (pr) {
+				if (sep) payload.payment = { method: pr.dataset.label };
+				notes.push("Оплата: " + pr.dataset.label);
+			}
+			if (notes.length) payload.notes = notes.join("\n");
 			payload.source = location.href;
 			payload.items = c.map((x) => ({ crmId: x.crmId || "", quantity: x.qty, fullSlug: "/shop/" + x.slug }));
 			try {
@@ -5686,6 +5817,7 @@ function siteRuntime() {
 				done.hidden = false;
 				form.reset();
 				if (mbox) mbox.hidden = true;
+				syncDelivery();
 				st.textContent = "";
 				save([]);
 			} catch (err) {
@@ -5848,15 +5980,82 @@ const breadcrumbNav = (crumbs) => D.site.seo?.breadcrumbs === false || crumbs.le
 	`<nav class="breadcrumbs" aria-label="Хлібні крихти"><ol>${crumbs.map((c, i) => i === crumbs.length - 1 ? `<li><span aria-current="page">${esc(c.name)}</span></li>` : `<li><a href="/${esc(c.dir)}">${esc(c.name)}</a></li>`).join("")}</ol></nav>`;
 
 /* ---------- Аналітика ---------- */
-function analyticsHead() {
-	const a = D.site.analytics || {}, SC = "script";
-	let out = "";
-	if (has(a.gtm)) out += `<${SC}>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src='https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);})(window,document,'script','dataLayer','${idOnly(a.gtm)}');</${SC}>\n`;
-	if (has(a.ga4)) out += `<${SC} async src="https://www.googletagmanager.com/gtag/js?id=${idOnly(a.ga4)}"></${SC}>\n<${SC}>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments)}gtag('js',new Date());gtag('config','${idOnly(a.ga4)}');</${SC}>\n`;
-	if (has(a.metaPixel)) out += `<${SC}>!function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,document,'script','https://connect.facebook.net/en_US/fbevents.js');fbq('init','${idOnly(a.metaPixel)}');fbq('track','PageView');</${SC}>\n`;
-	return out;
+/* Лічильники (GA4, GTM, Meta Pixel) вмикаються лише після згоди відвідувача в банері cookie.
+ * Вибір зберігається в localStorage «cookie-consent» (granted | denied); змінити — кнопка «Налаштування cookie» у підвалі. */
+const ANALYTICS_NAMES = [["ga4", "Google Analytics"], ["gtm", "Google Tag Manager"], ["metaPixel", "Meta Pixel"]];
+const consentOn = () => ANALYTICS_NAMES.some(([k]) => has(D.site.analytics?.[k]));
+const consentDefaultText = () => `Ми використовуємо cookie для аналітики й реклами (${ANALYTICS_NAMES.filter(([k]) => has(D.site.analytics?.[k])).map(([, n]) => n).join(", ") || "лічильники"}). Вони вмикаються лише з вашої згоди.`;
+
+/** Рантайм згоди: вбудовується в <head> кожної сторінки, коли задано хоч один лічильник. */
+function consentRuntime(c) {
+	var K = "cookie-consent", w = window, d = document, loaded = false;
+	function add(src) { var s = d.createElement("script"); s.async = true; s.src = src; d.head.appendChild(s); }
+	function load() {
+		if (loaded) return;
+		loaded = true;
+		w.dataLayer = w.dataLayer || [];
+		w.gtag = w.gtag || function () { w.dataLayer.push(arguments); };
+		w.gtag("consent", "default", { ad_storage: "granted", analytics_storage: "granted", ad_user_data: "granted", ad_personalization: "granted" });
+		if (c.gtm) { w.dataLayer.push({ "gtm.start": Date.now(), event: "gtm.js" }); add("https://www.googletagmanager.com/gtm.js?id=" + c.gtm); }
+		if (c.ga) { add("https://www.googletagmanager.com/gtag/js?id=" + c.ga); w.gtag("js", new Date()); w.gtag("config", c.ga); }
+		if (c.px && !w.fbq) {
+			var n = (w.fbq = function () { n.callMethod ? n.callMethod.apply(n, arguments) : n.queue.push(arguments); });
+			w._fbq = n; n.push = n; n.loaded = true; n.version = "2.0"; n.queue = [];
+			add("https://connect.facebook.net/en_US/fbevents.js");
+			w.fbq("init", c.px);
+			w.fbq("track", "PageView");
+		}
+	}
+	function clear() { // після відмови прибираємо cookie лічильників
+		d.cookie.split(";").forEach(function (p) {
+			var k = p.split("=")[0].trim();
+			if (!/^(_ga|_gid|_gat|_gcl|_fbp|_fbc)/.test(k)) return;
+			var h = location.hostname.split(".");
+			d.cookie = k + "=; Max-Age=0; path=/";
+			for (var i = 0; i < h.length - 1; i++) d.cookie = k + "=; Max-Age=0; path=/; domain=." + h.slice(i).join(".");
+		});
+	}
+	function banner(show) { var b = d.getElementById("cookie-banner"); if (b) b.hidden = !show; }
+	function set(v) {
+		try { localStorage.setItem(K, v); } catch (e) {}
+		banner(false);
+		if (v === "granted") load();
+		else { clear(); if (loaded) location.reload(); }
+	}
+	var v = null;
+	try { v = localStorage.getItem(K); } catch (e) {}
+	if (v === "granted") load();
+	else if (v !== "denied") d.addEventListener("DOMContentLoaded", function () { banner(true); });
+	d.addEventListener("click", function (e) {
+		var t = e.target.closest && e.target.closest("[data-consent]");
+		if (!t) return;
+		e.preventDefault();
+		var a = t.getAttribute("data-consent");
+		if (a === "open") banner(true);
+		else set(a === "granted" ? "granted" : "denied");
+	});
 }
-const analyticsBody = () => (has(D.site.analytics?.gtm) ? `<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=${idOnly(D.site.analytics.gtm)}" height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>\n` : "");
+
+function analyticsHead() {
+	if (!consentOn()) return "";
+	const a = D.site.analytics || {}, SC = "script";
+	const cfg = JSON.stringify({ gtm: has(a.gtm) ? idOnly(a.gtm) : "", ga: has(a.ga4) ? idOnly(a.ga4) : "", px: has(a.metaPixel) ? idOnly(a.metaPixel) : "" });
+	return `<${SC}>(${consentRuntime.toString()})(${cfg});</${SC}>\n`;
+}
+// <noscript> GTM не додаємо: без JavaScript відвідувач не може дати згоду.
+const analyticsBody = () => "";
+
+/** Банер згоди на cookie (Налаштування → Аналітика та IndexNow). Прихований, доки consentRuntime не покаже його. */
+function cookieBanner() {
+	if (!consentOn()) return "";
+	const C = D.site.consent || {};
+	const pol = has(C.policyUrl) ? ` <a href="${esc(C.policyUrl)}">${esc(has(C.policyLabel) ? C.policyLabel : "Докладніше")}</a>` : "";
+	return `<div class="cookie-banner" id="cookie-banner" role="region" aria-label="Згода на cookie" hidden>
+<p class="cookie-banner__text">${esc(has(C.text) ? C.text : consentDefaultText())}${pol}</p>
+<div class="cookie-banner__btns"><button type="button" class="btn btn--soft btn--sm" data-consent="denied">${esc(has(C.decline) ? C.decline : "Відхилити")}</button><button type="button" class="btn btn--sm" data-consent="granted">${esc(has(C.accept) ? C.accept : "Прийняти")}</button></div>
+</div>
+`;
+}
 
 /* ---------- Мови (hreflang) ---------- */
 function hreflangLinks(dir) {
