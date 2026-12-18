@@ -969,7 +969,8 @@ const FolderIO = {
 
 /* ---------- 3. GitHub: REST API (Git Data) ----------
  * Токен живе лише в localStorage цього браузера, у base.json не потрапляє.
- * Налаштування репозиторію — теж у localStorage (вони потрібні ще до того, як прочитано base.json). */
+ * Налаштування репозиторію зберігаються в base.json (admin.github), а в localStorage лежить їхня копія:
+ * вона потрібна ще до того, як прочитано base.json (сховище «GitHub»). */
 const GH_TOKEN = "admin:github:token";
 const GH_CFG = "admin:github";
 const GH = {
@@ -1423,6 +1424,20 @@ try {
  */
 const D = Store.base;
 const C = Store.comp;
+/* Налаштування адмінки в base.json: D.admin = { github: { repo, branch, dir, siteBranch, siteDir, mirror, nojekyll, message }, mediaResize, exportFileLinks }.
+ * Не потрапляють ні в експорт, ні в parts/site.json. Токен GitHub сюди не пишеться ніколи — він лише в localStorage. */
+const AD = (D.admin && typeof D.admin === "object" ? D.admin : (D.admin = {}));
+{
+	// base.json — спільне джерело (інший браузер, інший комп'ютер); localStorage — копія й міграція старих налаштувань.
+	// У режимі «GitHub» repo/branch/dir з localStorage важливіші: саме за ними щойно прочитано base.json.
+	const ls = GH.cfg, saved = AD.github && typeof AD.github === "object" ? AD.github : {};
+	const cfg = { ...ls, ...Object.fromEntries(Object.entries(saved).filter(([, v]) => v !== "" && v != null)) };
+	if (storageMode() === "github") for (const k of ["repo", "branch", "dir"]) if (ls[k]) cfg[k] = ls[k];
+	delete cfg.token;
+	AD.github = GH.cfg = cfg;
+	GH.saveCfg();
+	if (AD.mediaResize === undefined && localStorage.getItem("as-media-resize") === "0") AD.mediaResize = false;
+}
 const app = document.getElementById("app");
 
 /* ================= Утиліти ================= */
@@ -1642,7 +1657,7 @@ const S = {
 	cxTab: "styles",
 	exportSel: new Set(["site", "media"]),
 	exportClear: true,
-	exportFileLinks: false,
+	exportFileLinks: AD.exportFileLinks === true,
 	exportLog: "",
 };
 const COL = Object.fromEntries(D.collections.map((c) => [c.slug, c]));
@@ -2440,7 +2455,15 @@ function viewEditor(slug, id) {
 		</div>
 		<div class="editor-main"><div class="form">
 			${slug === "pages" && SPECIAL[item.slug] ? `<div class="notice info" style="margin-bottom:22px"><div><b>Службова сторінка: ${esc(SPECIAL[item.slug])}</b>Не показується як окрема сторінка сайту. Її блоки підставляються у відповідне місце.</div></div>` : ""}
-			${col.fields.map((f) => renderField(slug, item, f)).join("")}
+			${(() => {
+				// Товари: «Валюта» і «Ціна» в одному рядку (валюта лишається в схемі окремим полем).
+				const cur = slug === "products" ? col.fields.find((f) => f.slug === "currency") : null;
+				return col.fields.map((f) => {
+					if (cur && f === cur) return "";
+					if (cur && f.slug === "price_uah") return `<div class="field-row" style="display:flex;gap:14px;align-items:flex-start;flex-wrap:wrap"><div style="flex:0 0 150px">${renderField(slug, item, cur).replace(' style="max-width:220px"', ' style="width:100%"')}</div><div style="flex:1 1 200px;min-width:0">${renderField(slug, item, f)}</div></div>`;
+					return renderField(slug, item, f);
+				}).join("");
+			})()}
 			${slug === "products" ? faqEditor(item) : ""}
 		</div></div>
 		<aside class="side">
@@ -2851,7 +2874,7 @@ const IMG_MAX = 3000;
 const IMG_SIZES = [["md", 800], ["sm", 300]];
 const IMG_Q = 0.85;
 const RASTER = /^image\/(jpeg|png|webp|avif|bmp)$/i;
-const resizeOn = () => localStorage.getItem("as-media-resize") !== "0";
+const resizeOn = () => AD.mediaResize !== false;
 const mediaOf = (src) => (src ? D.media.find((x) => x.src === src) : null);
 /** Варіант картинки потрібного розміру: { src, width, height } (або сам файл, якщо варіанта немає). */
 function sizedImg(src, size) {
@@ -4260,7 +4283,7 @@ document.addEventListener("input", (e) => {
 		const q = el.value.trim().toLowerCase();
 		document.querySelectorAll("#overlay .picker-item").forEach((b) => (b.hidden = q && !b.dataset.search.includes(q)));
 	}
-	if (act === "media-resize") { localStorage.setItem("as-media-resize", el.checked ? "1" : "0"); toast(el.checked ? "Нові картинки оптимізуються: 3000 / 800 / 300" : "Нові картинки завантажуються як є"); }
+	if (act === "media-resize") { AD.mediaResize = el.checked; Store.touch("base"); toast(el.checked ? "Нові картинки оптимізуються: 3000 / 800 / 300" : "Нові картинки завантажуються як є"); }
 	if (act === "filter-media") {
 		const q = el.value.trim().toLowerCase();
 		(el.closest("#overlay") || document.getElementById("main")).querySelectorAll("[data-name]").forEach((t) => (t.hidden = q && !t.dataset.name.includes(q)));
@@ -4276,7 +4299,7 @@ document.addEventListener("input", (e) => {
 	}
 	if (act === "export-sel") el.checked ? S.exportSel.add(el.value) : S.exportSel.delete(el.value);
 	if (act === "export-clear") S.exportClear = el.checked;
-	if (act === "export-filelinks") S.exportFileLinks = el.checked;
+	if (act === "export-filelinks") { S.exportFileLinks = AD.exportFileLinks = el.checked; Store.touch("base"); }
 	if (el.dataset?.count) {
 		const hint = el.parentElement.querySelector(".count-hint span");
 		if (hint) hint.textContent = `${el.value.length}/${el.dataset.count} символів`;
@@ -6357,8 +6380,8 @@ const ghSaved = () => GH.saveCfg();
 function viewStorage() {
 	const mode = storageMode(), c = GH.cfg;
 	const opt = (v, t, d, off) => `<label class="check-row" style="align-items:flex-start;margin-bottom:12px;${off ? "opacity:.55" : ""}"><input type="radio" name="storage" data-act-input="storage-mode" value="${v}" ${mode === v ? "checked" : ""} ${off ? "disabled" : ""} style="margin-top:3px"><div><b style="font-weight:500">${t}</b><div class="hint" style="margin:0">${d}</div></div></label>`;
-	const gin = (label, key, ph, hint = "") => `<div class="field"><label>${label}</label><input class="input mono-input" placeholder="${esc(ph)}" value="${esc(c[key] || "")}" ${bind(c, key, { store: false, after: ghSaved })}>${hint ? `<div class="hint">${hint}</div>` : ""}</div>`;
-	const gsw = (label, key, hint) => `<div class="field"><div class="check-row">${sw(c[key] !== false, bind(c, key, { store: false, after: ghSaved }))} ${label}</div>${hint ? `<div class="hint">${hint}</div>` : ""}</div>`;
+	const gin = (label, key, ph, hint = "") => `<div class="field"><label>${label}</label><input class="input mono-input" placeholder="${esc(ph)}" value="${esc(c[key] || "")}" ${bind(c, key, { after: ghSaved })}>${hint ? `<div class="hint">${hint}</div>` : ""}</div>`;
+	const gsw = (label, key, hint) => `<div class="field"><div class="check-row">${sw(c[key] !== false, bind(c, key, { after: ghSaved }))} ${label}</div>${hint ? `<div class="hint">${hint}</div>` : ""}</div>`;
 	return `${settingsHead("Сховище і GitHub", "Де адмінка читає й зберігає base.json, components.json, media/ і exports/", false)}
 		<div class="panel"><h3>Сховище даних</h3>
 			<p class="hint" style="margin:0 0 14px">Зараз: <b>${esc(Store.canWrite ? Store.where() : "немає — «Зберегти» завантажує файли")}</b>${Store.ioError ? ` · <span style="color:var(--danger)">${esc(Store.ioError)}</span>` : ""}</p>
@@ -6372,6 +6395,7 @@ function viewStorage() {
 			<div class="field"><label>Персональний токен</label><input class="input mono-input" type="password" autocomplete="off" spellcheck="false" placeholder="github_pat_…" value="${esc(GH.auth.token)}" ${bind(GH.auth, "token", { store: false })}>
 				<div class="hint">Зберігається лише в localStorage цього браузера — у base.json, експорт і репозиторій не потрапляє. Створіть <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">fine-grained токен</a> лише для потрібного репозиторію з правом <span class="tag">Contents: Read and write</span> (і <span class="tag">Pages: Read and write</span>, щоб увімкнути Pages звідси). Будь-який скрипт на цій сторінці бачить токен, тож не додавайте в адмінку чужий код і не лишайте токен на чужому комп'ютері.</div></div>
 			${gin("Репозиторій", "repo", "власник/назва", "Наприклад, <span class=\"tag\">my-name/my-shop</span>. Приватний теж підходить.")}
+			<div class="hint" style="margin:-6px 0 14px">Репозиторій, гілки, теки й опції нижче зберігаються в <span class="tag">base.json</span> (розділ <span class="tag">admin.github</span>) під час «Зберегти», тож на іншому комп'ютері чи в іншому браузері достатньо ввести лише токен. На сайт і в експорт вони не потрапляють.</div>
 			<h3 style="margin-top:20px">Дані адмінки</h3>
 			<div class="two-col">${gin("Гілка", "branch", "main")}${gin("Тека в репозиторії", "dir", "корінь")}</div>
 			<div class="hint" style="margin-top:-6px">Де лежать base.json, components.json і media/ — для сховища «GitHub».</div>
