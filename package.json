@@ -3,11 +3,6 @@
   "version": "1.0.0",
   "description": "Адмінка інтернет-магазину з експортом статичного сайту, без збірки",
   "type": "module",
-  "scripts": {
-    "dev": "node serve.js",
-    "start": "node serve.js",
-    "dev:py": "python3 serve.py"
-  },
   "keywords": ["admin", "static-export", "no-build", "vanilla-js"],
   "license": "ISC"
 }
