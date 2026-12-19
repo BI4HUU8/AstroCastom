@@ -3493,8 +3493,8 @@
   },
   {
    "id": "MXS30YMGBMEJZY8M",
-   "slug": "nissan-x-trail-t32-qashqai-j11-kpp-copy",
-   "title": "Nissan X-Trail T32 Qashqai j11 КПП коробка передач 6 ступінчаста. (копія)",
+   "slug": "nissan-x-trail-t32-qashqai-j11kpp",
+   "title": "Nissan X-Trail T32 Qashqai j11 КПП коробка передач 6 ст",
    "status": "draft",
    "sku": "320104BR1D",
    "price": 350,
@@ -4417,6 +4417,24 @@
    }
   ],
   "MXS30YMGBMEJZY8M": [
+   {
+    "at": "2026-12-19T12:51:33.426Z",
+    "data": {
+     "slug": "nissan-x-trail-t32-qashqai-j11kpp",
+     "title": "Nissan X-Trail T32 Qashqai j11 КПП коробка передач 6 ст",
+     "sku": "320104BR1D",
+     "price": 350,
+     "compareAt": null,
+     "currency": "USD",
+     "description": "Розборка Запчастини Nissan X-Trail T32 Qashqai j11 .\n\nВ продажі коробка передач на Нісан Ікстрейл Т32, або Нісан Кашкай Ж 11.\n\nЗнята з Nissan X-Trail T32 1.6 дизель.\n\nКоробка перемикає, шумів та вібрацій нема.\n\nКоробка продається в зборі.\n\nГарантія на встановлення.\n\nКаталожний номер 320104BR1D.\n\nВідправка Новою Поштою, або самовивоз.",
+     "image": "media/m09.webp",
+     "gallery": [],
+     "active": true,
+     "inStock": true,
+     "crmId": "5",
+     "category": "01M8P54M34WPCR6Z5FSZ0RXDTH"
+    }
+   },
    {
     "at": "2026-12-19T11:19:18.204Z",
     "data": {
