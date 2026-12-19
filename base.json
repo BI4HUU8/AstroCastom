@@ -3403,7 +3403,7 @@
    ],
    "active": true,
    "inStock": true,
-   "crmId": "",
+   "crmId": "1",
    "updated": "2026-12-16T20:05:19.230Z",
    "published": "2026-12-02T14:28:41.868Z",
    "deleted": null,
@@ -3423,7 +3423,7 @@
    "gallery": [],
    "active": true,
    "inStock": true,
-   "crmId": "",
+   "crmId": "2",
    "updated": "2026-12-16T20:05:16.589Z",
    "published": "2026-12-02T14:25:28.807Z",
    "deleted": null,
@@ -3445,7 +3445,7 @@
    ],
    "active": true,
    "inStock": true,
-   "crmId": "",
+   "crmId": "3",
    "updated": "2026-12-16T20:05:07.597Z",
    "published": "2026-12-02T14:13:05.770Z",
    "deleted": null,
@@ -3485,7 +3485,7 @@
    "gallery": [],
    "active": true,
    "inStock": true,
-   "crmId": "",
+   "crmId": "4",
    "updated": "2026-12-02T13:49:07.530Z",
    "published": "2026-12-02T13:16:17.447Z",
    "deleted": null,
@@ -3505,7 +3505,7 @@
    "gallery": [],
    "active": true,
    "inStock": true,
-   "crmId": "",
+   "crmId": "5",
    "updated": "2026-12-17T21:39:23.848Z",
    "published": null,
    "deleted": null,
@@ -4253,5 +4253,214 @@
   "topbarLinks": "",
   "topbarSocial": true
  },
- "revisions": {}
+ "revisions": {
+  "01M8VJGQ777H0N0VM1SRDG87ND": [
+   {
+    "at": "2026-12-19T11:19:18.204Z",
+    "data": {
+     "slug": "nissan-x-trail-t32-bamper-perednii",
+     "title": "Nissan X-Trail T32 ROGUE РОГ Хтрейл Передній бампер комплектний дорест",
+     "sku": "",
+     "price": 500,
+     "compareAt": null,
+     "currency": "UAH",
+     "description": "В наявності передній бампер у зборі на Nissan X-Trail T32 / Nissan Rogue (Нісан Ікс Трейл Т32, Нісан Рог).\n\nБампер у гарному стані. Колір K23. Без пошкоджень.\n\nДодаткові фото або відео надішлю у Viber.\n\nВідправляю Новою Поштою. Або самовивіз, м. Черкаси.\n\nТакож є багато інших запчастин на Nissan X-Trail T32 / Nissan Rogue.\n\nТелефонуйте.",
+     "image": "media/m06.webp",
+     "gallery": [
+      "media/m05.webp",
+      "media/m04.webp"
+     ],
+     "active": true,
+     "inStock": true,
+     "crmId": "1",
+     "category": "01M8P54M34WPCR6Z5FSZ0RXDTH"
+    }
+   },
+   {
+    "at": "2026-12-16T20:05:19.230Z",
+    "data": {
+     "slug": "nissan-x-trail-t32-bamper-perednii",
+     "title": "Nissan X-Trail T32 ROGUE РОГ Хтрейл Передній бампер комплектний дорест",
+     "sku": "",
+     "price": 500,
+     "compareAt": null,
+     "currency": "UAH",
+     "description": "В наявності передній бампер у зборі на Nissan X-Trail T32 / Nissan Rogue (Нісан Ікс Трейл Т32, Нісан Рог).\n\nБампер у гарному стані. Колір K23. Без пошкоджень.\n\nДодаткові фото або відео надішлю у Viber.\n\nВідправляю Новою Поштою. Або самовивіз, м. Черкаси.\n\nТакож є багато інших запчастин на Nissan X-Trail T32 / Nissan Rogue.\n\nТелефонуйте.",
+     "image": "media/m06.webp",
+     "gallery": [
+      "media/m05.webp",
+      "media/m04.webp"
+     ],
+     "active": true,
+     "inStock": true,
+     "crmId": "",
+     "category": "01M8P54M34WPCR6Z5FSZ0RXDTH"
+    }
+   }
+  ],
+  "01M8VJATPCR726D7DHN8W6KCYN": [
+   {
+    "at": "2026-12-19T11:19:18.204Z",
+    "data": {
+     "slug": "lexus-rx-amortyzatory-komplekt",
+     "title": "Lexus RX 300/330/350/400H Лексус Стійки Амортизатори Пружини Комплект",
+     "sku": "",
+     "price": 400,
+     "compareAt": null,
+     "currency": "USD",
+     "description": "400 $ / за 1 шт.\n\nВ продажі є комплект амортизаторів для лексус РХ 300/330/350/400H. Стан хороший, не течуть, пружини цілі. \n\nЧудовий варіант на заміну з пневми на звичайні стойки пружини. Продаються тільки комплектом 4 шт.\n\nВідправлю новою поштою без передплат.\n\nСамовивіз м. Черкаси.",
+     "image": "media/m07.webp",
+     "gallery": [],
+     "active": true,
+     "inStock": true,
+     "crmId": "2",
+     "category": "01M8SF6SQ96FNXZE13W2NVDK0N"
+    }
+   },
+   {
+    "at": "2026-12-16T20:05:16.589Z",
+    "data": {
+     "slug": "lexus-rx-amortyzatory-komplekt",
+     "title": "Lexus RX 300/330/350/400H Лексус Стійки Амортизатори Пружини Комплект",
+     "sku": "",
+     "price": 400,
+     "compareAt": null,
+     "currency": "USD",
+     "description": "400 $ / за 1 шт.\n\nВ продажі є комплект амортизаторів для лексус РХ 300/330/350/400H. Стан хороший, не течуть, пружини цілі. \n\nЧудовий варіант на заміну з пневми на звичайні стойки пружини. Продаються тільки комплектом 4 шт.\n\nВідправлю новою поштою без передплат.\n\nСамовивіз м. Черкаси.",
+     "image": "media/m07.webp",
+     "gallery": [],
+     "active": true,
+     "inStock": true,
+     "crmId": "",
+     "category": "01M8SF6SQ96FNXZE13W2NVDK0N"
+    }
+   }
+  ],
+  "01M8VHM5237J55PSP3ZQRJQH28": [
+   {
+    "at": "2026-12-19T11:19:18.204Z",
+    "data": {
+     "slug": "nissan-x-trail-t31-salon",
+     "title": "Nissan X-Trail T31 бежеві шкіряні сидіння, салон",
+     "sku": "",
+     "price": 250,
+     "compareAt": null,
+     "currency": "USD",
+     "description": "В продажі є шкіряні сидіння з підігрівом, бежевий колір. Зняті з Нісан ікстрейл т31 2007-2014 рік.\n\nСидіння в дуже гарному стані, пошкоджень немає, підігрів та регулювання працюють.\n\nЦіна за передні сидіння 250 дол. Такожє задній диван, але порваний на сидінні. \n\nДодаткові фото відео на вайбер.\nВідправляю без передплат.",
+     "image": "media/m08.webp",
+     "gallery": [
+      "media/m03.webp"
+     ],
+     "active": true,
+     "inStock": true,
+     "crmId": "3",
+     "category": "01M8SHRBPBBRJCYN7RSAG46T18"
+    }
+   },
+   {
+    "at": "2026-12-16T20:05:07.597Z",
+    "data": {
+     "slug": "nissan-x-trail-t31-salon",
+     "title": "Nissan X-Trail T31 бежеві шкіряні сидіння, салон",
+     "sku": "",
+     "price": 250,
+     "compareAt": null,
+     "currency": "USD",
+     "description": "В продажі є шкіряні сидіння з підігрівом, бежевий колір. Зняті з Нісан ікстрейл т31 2007-2014 рік.\n\nСидіння в дуже гарному стані, пошкоджень немає, підігрів та регулювання працюють.\n\nЦіна за передні сидіння 250 дол. Такожє задній диван, але порваний на сидінні. \n\nДодаткові фото відео на вайбер.\nВідправляю без передплат.",
+     "image": "media/m08.webp",
+     "gallery": [
+      "media/m03.webp"
+     ],
+     "active": true,
+     "inStock": true,
+     "crmId": "",
+     "category": "01M8SHRBPBBRJCYN7RSAG46T18"
+    }
+   }
+  ],
+  "01M8VEC4M3J7CQX5CHMFY30JGW": [
+   {
+    "at": "2026-12-19T11:19:18.204Z",
+    "data": {
+     "slug": "nissan-x-trail-t32-qashqai-j11-kpp",
+     "title": "Nissan X-Trail T32 Qashqai j11 КПП коробка передач 6 ступінчаста.",
+     "sku": "320104BR1D",
+     "price": 350,
+     "compareAt": null,
+     "currency": "USD",
+     "description": "Розборка Запчастини Nissan X-Trail T32 Qashqai j11 .\n\nВ продажі коробка передач на Нісан Ікстрейл Т32, або Нісан Кашкай Ж 11.\n\nЗнята з Nissan X-Trail T32 1.6 дизель.\n\nКоробка перемикає, шумів та вібрацій нема.\n\nКоробка продається в зборі.\n\nГарантія на встановлення.\n\nКаталожний номер 320104BR1D.\n\nВідправка Новою Поштою, або самовивоз.",
+     "image": "media/m09.webp",
+     "gallery": [],
+     "active": true,
+     "inStock": true,
+     "crmId": "4",
+     "category": "01M8P54M34WPCR6Z5FSZ0RXDTH"
+    }
+   },
+   {
+    "at": "2026-12-02T13:49:07.530Z",
+    "data": {
+     "slug": "nissan-x-trail-t32-qashqai-j11-kpp",
+     "title": "Nissan X-Trail T32 Qashqai j11 КПП коробка передач 6 ступінчаста.",
+     "sku": "320104BR1D",
+     "price": 350,
+     "compareAt": null,
+     "currency": "USD",
+     "description": "Розборка Запчастини Nissan X-Trail T32 Qashqai j11 .\n\nВ продажі коробка передач на Нісан Ікстрейл Т32, або Нісан Кашкай Ж 11.\n\nЗнята з Nissan X-Trail T32 1.6 дизель.\n\nКоробка перемикає, шумів та вібрацій нема.\n\nКоробка продається в зборі.\n\nГарантія на встановлення.\n\nКаталожний номер 320104BR1D.\n\nВідправка Новою Поштою, або самовивоз.",
+     "image": "media/m09.webp",
+     "gallery": [],
+     "active": true,
+     "inStock": true,
+     "crmId": "",
+     "category": "01M8P54M34WPCR6Z5FSZ0RXDTH"
+    }
+   }
+  ],
+  "MXS30YMGBMEJZY8M": [
+   {
+    "at": "2026-12-19T11:19:18.204Z",
+    "data": {
+     "slug": "nissan-x-trail-t32-qashqai-j11-kpp-copy",
+     "title": "Nissan X-Trail T32 Qashqai j11 КПП коробка передач 6 ступінчаста. (копія)",
+     "sku": "320104BR1D",
+     "price": 350,
+     "compareAt": null,
+     "currency": "USD",
+     "description": "Розборка Запчастини Nissan X-Trail T32 Qashqai j11 .\n\nВ продажі коробка передач на Нісан Ікстрейл Т32, або Нісан Кашкай Ж 11.\n\nЗнята з Nissan X-Trail T32 1.6 дизель.\n\nКоробка перемикає, шумів та вібрацій нема.\n\nКоробка продається в зборі.\n\nГарантія на встановлення.\n\nКаталожний номер 320104BR1D.\n\nВідправка Новою Поштою, або самовивоз.",
+     "image": "media/m09.webp",
+     "gallery": [],
+     "active": true,
+     "inStock": true,
+     "crmId": "5",
+     "category": "01M8P54M34WPCR6Z5FSZ0RXDTH"
+    }
+   },
+   {
+    "at": "2026-12-17T21:39:23.848Z",
+    "data": {
+     "slug": "nissan-x-trail-t32-qashqai-j11-kpp-copy",
+     "title": "Nissan X-Trail T32 Qashqai j11 КПП коробка передач 6 ступінчаста. (копія)",
+     "sku": "320104BR1D",
+     "price": 350,
+     "compareAt": null,
+     "currency": "USD",
+     "description": "Розборка Запчастини Nissan X-Trail T32 Qashqai j11 .\n\nВ продажі коробка передач на Нісан Ікстрейл Т32, або Нісан Кашкай Ж 11.\n\nЗнята з Nissan X-Trail T32 1.6 дизель.\n\nКоробка перемикає, шумів та вібрацій нема.\n\nКоробка продається в зборі.\n\nГарантія на встановлення.\n\nКаталожний номер 320104BR1D.\n\nВідправка Новою Поштою, або самовивоз.",
+     "image": "media/m09.webp",
+     "gallery": [],
+     "active": true,
+     "inStock": true,
+     "crmId": "",
+     "category": "01M8P54M34WPCR6Z5FSZ0RXDTH"
+    }
+   }
+  ]
+ },
+ "admin": {
+  "github": {
+   "repo": "BI4HUU8/AstroCastom",
+   "siteRepo": "BI4HUU8/shop",
+   "siteBranch": "shop",
+   "branch": "main"
+  }
+ }
 }

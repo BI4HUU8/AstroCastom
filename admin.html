@@ -980,15 +980,19 @@ const GH = {
 		set token(v) { v = String(v || "").trim(); v ? localStorage.setItem(GH_TOKEN, v) : localStorage.removeItem(GH_TOKEN); },
 	},
 	saveCfg() { localStorage.setItem(GH_CFG, JSON.stringify(GH.cfg)); },
-	get repo() { return String(this.cfg.repo || "").trim().replace(/^https?:\/\/github\.com\//i, "").replace(/\.git$|\/$/g, ""); },
+	normRepo(v) { return String(v || "").trim().replace(/^https?:\/\/github\.com\//i, "").replace(/\.git$|\/$/g, ""); },
+	get repo() { return this.normRepo(this.cfg.repo); },
+	/** Репозиторій для публікації сайту; порожній — той самий, що й для даних адмінки. */
+	get siteRepo() { return this.normRepo(this.cfg.siteRepo) || this.repo; },
+	get sameRepo() { return this.siteRepo === this.repo; },
 	get branch() { return String(this.cfg.branch || "").trim() || "main"; },
 	get dir() { return joinPath(String(this.cfg.dir || "").trim()); },
 	get siteBranch() { return String(this.cfg.siteBranch || "").trim() || "gh-pages"; },
 	get siteDir() { return joinPath(String(this.cfg.siteDir || "").trim()); },
-	ready() { return !!this.auth.token && /^[\w.-]+\/[\w.-]+$/.test(this.repo); },
+	ready() { return !!this.auth.token && /^[\w.-]+\/[\w.-]+$/.test(this.repo) && /^[\w.-]+\/[\w.-]+$/.test(this.siteRepo); },
 	async api(path, o = {}) {
 		if (!this.ready()) throw new Error("GitHub не налаштовано: вкажіть токен і репозиторій у Налаштування → Сховище і GitHub");
-		const r = await fetch("https://api.github.com" + path.replace("{repo}", "repos/" + this.repo), {
+		const r = await fetch("https://api.github.com" + path.replace("{repo}", "repos/" + (o.repo || this.repo)), {
 			method: o.method || "GET",
 			cache: "no-store",
 			headers: { Accept: "application/vnd.github+json", Authorization: `Bearer ${this.auth.token}`, "X-GitHub-Api-Version": "2022-11-28", ...(o.body ? { "Content-Type": "application/json" } : {}), ...o.headers },
@@ -1002,10 +1006,10 @@ const GH = {
 		return o.raw ? r : r.status === 204 ? null : r.json();
 	},
 	/** Останній коміт гілки: { commit, tree } · null, якщо гілки немає · { empty: true } для порожнього репозиторію. */
-	async head(branch) {
+	async head(branch, repo) {
 		try {
-			const ref = await this.api(`/{repo}/git/ref/heads/${encSeg(branch)}`);
-			const c = await this.api(`/{repo}/git/commits/${ref.object.sha}`);
+			const ref = await this.api(`/{repo}/git/ref/heads/${encSeg(branch)}`, { repo });
+			const c = await this.api(`/{repo}/git/commits/${ref.object.sha}`, { repo });
 			return { commit: ref.object.sha, tree: c.tree.sha };
 		} catch (e) {
 			if (e.status === 404) return null;
@@ -1013,14 +1017,14 @@ const GH = {
 			throw e;
 		}
 	},
-	async files(treeSha) {
-		const t = await this.api(`/{repo}/git/trees/${treeSha}?recursive=1`);
+	async files(treeSha, repo) {
+		const t = await this.api(`/{repo}/git/trees/${treeSha}?recursive=1`, { repo });
 		if (t.truncated) console.warn("GitHub: дерево репозиторію обрізано (забагато файлів)");
 		return t.tree.filter((x) => x.type === "blob");
 	},
-	async read(branch, path) {
+	async read(branch, path, repo) {
 		try {
-			const r = await this.api(`/{repo}/contents/${encSeg(path)}?ref=${encodeURIComponent(branch)}`, { raw: true, headers: { Accept: "application/vnd.github.raw+json" } });
+			const r = await this.api(`/{repo}/contents/${encSeg(path)}?ref=${encodeURIComponent(branch)}`, { repo, raw: true, headers: { Accept: "application/vnd.github.raw+json" } });
 			return await r.blob();
 		} catch (e) {
 			if (e.status === 404) return null;
@@ -1046,13 +1050,13 @@ const GH = {
 	 * files: [[шлях від prefix, тіло]] · deletes: [шлях від prefix] · mirror: видалити в prefix усе, чого немає у files (крім keep(шлях)).
 	 * confirm({ changed, deleted }) → false скасовує коміт до того, як щось записано.
 	 */
-	async commit({ branch, prefix = "", files = [], deletes = [], mirror = false, keep = () => false, message, confirm: ok, progress }) {
-		let head = await this.head(branch);
+	async commit({ repo = this.repo, branch, prefix = "", files = [], deletes = [], mirror = false, keep = () => false, message, confirm: ok, progress }) {
+		let head = await this.head(branch, repo);
 		if (head?.empty) { // Git Data API не працює з порожнім репозиторієм: спершу README через Contents API
-			await this.api(`/{repo}/contents/README.md`, { method: "PUT", body: { message: "Initial commit", content: this.b64(new TextEncoder().encode(`# ${this.repo.split("/")[1]}\n`)), branch } });
-			head = await this.head(branch);
+			await this.api(`/{repo}/contents/README.md`, { repo, method: "PUT", body: { message: "Initial commit", content: this.b64(new TextEncoder().encode(`# ${repo.split("/")[1]}\n`)), branch } });
+			head = await this.head(branch, repo);
 		}
-		const existing = head ? await this.files(head.tree) : [];
+		const existing = head ? await this.files(head.tree, repo) : [];
 		const old = new Map(existing.map((x) => [x.path, x.sha]));
 		const pre = prefix ? prefix + "/" : "";
 		const want = new Set(), todo = [];
@@ -1074,17 +1078,17 @@ const GH = {
 		const queue = [...todo];
 		await Promise.all(Array.from({ length: Math.min(4, queue.length) }, async () => {
 			for (let t; (t = queue.shift()); ) {
-				const b = await this.api(`/{repo}/git/blobs`, { method: "POST", body: { content: this.b64(t.bytes), encoding: "base64" } });
+				const b = await this.api(`/{repo}/git/blobs`, { repo, method: "POST", body: { content: this.b64(t.bytes), encoding: "base64" } });
 				tree.push({ path: t.path, mode: "100644", type: "blob", sha: b.sha });
 				progress?.(++done, todo.length);
 			}
 		}));
 		for (const p of del) tree.push({ path: p, mode: "100644", type: "blob", sha: null });
-		const t = await this.api(`/{repo}/git/trees`, { method: "POST", body: head ? { base_tree: head.tree, tree } : { tree } });
-		const c = await this.api(`/{repo}/git/commits`, { method: "POST", body: { message: message || "Адмінка: оновлення", tree: t.sha, parents: head ? [head.commit] : [] } });
-		if (head) await this.api(`/{repo}/git/refs/heads/${encSeg(branch)}`, { method: "PATCH", body: { sha: c.sha } });
-		else await this.api(`/{repo}/git/refs`, { method: "POST", body: { ref: "refs/heads/" + branch, sha: c.sha } });
-		return { ...plan, commit: c.sha, url: `https://github.com/${this.repo}/commit/${c.sha}` };
+		const t = await this.api(`/{repo}/git/trees`, { repo, method: "POST", body: head ? { base_tree: head.tree, tree } : { tree } });
+		const c = await this.api(`/{repo}/git/commits`, { repo, method: "POST", body: { message: message || "Адмінка: оновлення", tree: t.sha, parents: head ? [head.commit] : [] } });
+		if (head) await this.api(`/{repo}/git/refs/heads/${encSeg(branch)}`, { repo, method: "PATCH", body: { sha: c.sha } });
+		else await this.api(`/{repo}/git/refs`, { repo, method: "POST", body: { ref: "refs/heads/" + branch, sha: c.sha } });
+		return { ...plan, commit: c.sha, url: `https://github.com/${repo}/commit/${c.sha}` };
 	},
 };
 /** Файли проєкту, які публікація сайту з mirror ніколи не видаляє. */
@@ -4861,7 +4865,7 @@ const findProduct = (slug) => {
 const priceHTML = (p) =>
 	`<span class="strong"><span class="visually-hidden">Ціна: </span>${esc(money(p.price, p.currency))}</span>${p.compareAt > p.price ? ` <s class="product-card__old-price"><span class="visually-hidden">Стара ціна: </span>${esc(money(p.compareAt, p.currency))}</s>` : ""}`;
 const cartData = (p) =>
-	`data-add-to-cart data-product-slug="${esc(p.slug)}" data-product-id="${esc(p.id)}" data-product-crm-id="${esc(p.crmId || "")}" data-product-currency="${esc(p.currency || "UAH")}" data-product-title="${esc(p.title)}" data-product-price-minor="${Math.round((p.price || 0) * 100)}" aria-label="Додати в кошик: ${esc(p.title)}"`;
+	`data-add-to-cart data-product-slug="${esc(p.slug)}" data-product-id="${esc(p.id)}" data-product-crm-id="${esc(p.crmId || "")}" data-product-currency="${esc(p.currency || "UAH")}" data-product-sku="${esc(p.sku || "")}" data-product-title="${esc(p.title)}" data-product-price-minor="${Math.round((p.price || 0) * 100)}" aria-label="Додати в кошик: ${esc(p.title)}"`;
 const cartButton = (p, label, cls, unavailable = "Немає в наявності") =>
 	p.inStock === false ? `<span class="product-card__unavailable">${esc(unavailable)}</span>` : `<button class="${cls}" type="button" ${cartData(p)}>${esc(label || "Додати в кошик")}</button>`;
 
@@ -5649,7 +5653,7 @@ function siteRuntime() {
 			if (it) it.qty++;
 			else {
 				const card = b.closest("article");
-				c.push({ slug: d.productSlug, id: d.productId, crmId: d.productCrmId || "", title: d.productTitle, price: +d.productPriceMinor || 0, currency: d.productCurrency || "UAH", qty: 1, url: card ? (card.querySelector("a[href]") || {}).href : location.href });
+				c.push({ slug: d.productSlug, id: d.productId, crmId: d.productCrmId || "", sku: d.productSku || "", title: d.productTitle, price: +d.productPriceMinor || 0, currency: d.productCurrency || "UAH", qty: 1, url: card ? (card.querySelector("a[href]") || {}).href : location.href });
 			}
 			save(c);
 			b.dataset.label = b.dataset.label || b.textContent;
@@ -5801,7 +5805,21 @@ function siteRuntime() {
 			}
 			if (notes.length) payload.notes = notes.join("\n");
 			payload.source = location.href;
-			payload.items = c.map((x) => ({ crmId: x.crmId || "", quantity: x.qty, fullSlug: "/shop/" + x.slug }));
+			// Повний JSON замовлення: поля CRM (crmId, quantity, fullSlug) лишаються, решта — для журналу й звірки цін.
+			const totals = {};
+			c.forEach((x) => (totals[x.currency] = (totals[x.currency] || 0) + x.price * x.qty));
+			payload.items = c.map((x) => ({
+				crmId: x.crmId || "", quantity: x.qty, fullSlug: "/shop/" + x.slug,
+				id: x.id || "", slug: x.slug, sku: x.sku || "", title: x.title, url: x.url || "",
+				currency: x.currency, unitPriceMinor: x.price, unitPrice: x.price / 100,
+				lineTotalMinor: x.price * x.qty, lineTotal: x.price * x.qty / 100,
+			}));
+			payload.orderId = (crypto.randomUUID ? crypto.randomUUID() : Date.now() + "-" + Math.random().toString(16).slice(2));
+			payload.createdAt = new Date().toISOString();
+			payload.locale = document.documentElement.lang || "";
+			payload.itemsCount = c.reduce((n, x) => n + x.qty, 0);
+			payload.totals = Object.entries(totals).map(([currency, minor]) => ({ currency, totalMinor: minor, total: minor / 100 }));
+			payload.userAgent = navigator.userAgent;
 			try {
 				const r = await fetch(L.api, {
 					method: "POST",
@@ -6508,9 +6526,9 @@ async function clearExports() {
 const DEPLOY_KEEP = /^(\.github\/|\.gitignore$|\.gitattributes$|CNAME$|README\.md$|LICENSE)/;
 const GH_LAST = "admin:github:last";
 const ghLast = () => { try { return JSON.parse(localStorage.getItem(GH_LAST) || "null"); } catch { return null; } };
-const ghTarget = () => `${GH.repo} → ${GH.siteBranch}${GH.siteDir ? " /" + GH.siteDir : " (корінь)"}`;
-/** Сайт і дані адмінки в одній теці однієї гілки: mirror стер би файли проєкту. */
-const ghClash = () => GH.siteBranch === GH.branch && GH.siteDir === GH.dir;
+const ghTarget = () => `${GH.siteRepo} → ${GH.siteBranch}${GH.siteDir ? " /" + GH.siteDir : " (корінь)"}`;
+/** Сайт і дані адмінки в одній теці однієї гілки одного репозиторію: mirror стер би файли проєкту. */
+const ghClash = () => GH.sameRepo && GH.siteBranch === GH.branch && GH.siteDir === GH.dir;
 
 function deployCard() {
 	const last = ghLast();
@@ -6519,7 +6537,7 @@ function deployCard() {
 		<div><a class="btn btn-sm" href="#/settings/storage">${ic("github", "i-sm")} Налаштувати GitHub</a></div></div></div>`;
 	return `<div class="card" style="margin-top:16px"><div class="card-head">Публікація на GitHub <span class="badge badge-success">${esc(ghTarget())}</span></div>
 		<div class="card-body" style="display:grid;gap:10px">
-			<div class="hint" style="margin:0">Збирає файли, позначені вище, і пушить їх одним комітом у <span class="tag">${esc(GH.repo)}</span>, гілка <span class="tag">${esc(GH.siteBranch)}</span>, тека <span class="tag">/${esc(GH.siteDir)}</span>. Незмінені файли повторно не завантажуються. ${GH.cfg.mirror !== false ? "Файли цієї теки, яких немає в експорті, видаляються (перед цим адмінка покаже список)." : "Старі файли не видаляються."}${S.exportFileLinks ? " <b>Вимкніть «Посилання з index.html в кінці»</b>: на хостингу потрібні звичайні адреси." : ""}</div>
+			<div class="hint" style="margin:0">Збирає файли, позначені вище, і пушить їх одним комітом у <span class="tag">${esc(GH.siteRepo)}</span>, гілка <span class="tag">${esc(GH.siteBranch)}</span>, тека <span class="tag">/${esc(GH.siteDir)}</span>. Незмінені файли повторно не завантажуються. ${GH.cfg.mirror !== false ? "Файли цієї теки, яких немає в експорті, видаляються (перед цим адмінка покаже список)." : "Старі файли не видаляються."}${S.exportFileLinks ? " <b>Вимкніть «Посилання з index.html в кінці»</b>: на хостингу потрібні звичайні адреси." : ""}</div>
 			${ghClash() && GH.cfg.mirror !== false ? `<div class="notice"><div><b>Сайт і дані адмінки в одній теці гілки «${esc(GH.branch)}»</b>Публікація з видаленням старих файлів стерла б файли проєкту. Вкажіть для сайту окрему гілку (gh-pages) або теку (docs).</div><a class="btn btn-sm" href="#/settings/storage">Змінити</a></div>` : ""}
 			${last ? `<div class="hint" style="margin:0">Остання публікація: ${fmtLong(last.at)} · <a href="${esc(last.url)}" target="_blank" rel="noopener">${esc(String(last.sha).slice(0, 7))}</a> · ${esc(last.target)}${last.pages ? ` · сайт: <a href="${esc(last.pages)}" target="_blank" rel="noopener">${esc(last.pages)}</a>` : ""}</div>` : ""}
 			<div class="btn-row"><button class="btn btn-primary" data-act="gh-deploy" ${S.deploying ? "disabled" : ""}>${ic("github", "i-sm")} ${S.deploying ? "Публікую…" : "Опублікувати на GitHub"}</button><a class="btn btn-ghost btn-sm" href="#/settings/storage">Налаштування</a><span class="hint" id="gh-progress" style="margin:0"></span></div>
@@ -6544,6 +6562,7 @@ async function deployGitHub() {
 		if (GH.cfg.nojekyll !== false) files.push([".nojekyll", ""]);
 		prog("Порівнюю з репозиторієм…");
 		const r = await GH.commit({
+			repo: GH.siteRepo,
 			branch: GH.siteBranch,
 			prefix: GH.siteDir,
 			files,
@@ -6560,7 +6579,7 @@ async function deployGitHub() {
 			r.changed.slice(0, 200).forEach((p) => log.push(`  ↑ ${p}`));
 			r.deleted.slice(0, 200).forEach((p) => log.push(`  ✗ ${p}`));
 			let pages = "";
-			try { pages = (await GH.api("/{repo}/pages")).html_url || ""; } catch {}
+			try { pages = (await GH.api("/{repo}/pages", { repo: GH.siteRepo })).html_url || ""; } catch {}
 			localStorage.setItem(GH_LAST, JSON.stringify({ sha: r.commit, url: r.url, at: nowISO(), target: ghTarget(), pages }));
 			toast("Сайт опубліковано на GitHub");
 		}
@@ -6592,15 +6611,16 @@ function viewStorage() {
 		</div>
 		<div class="panel"><h3>GitHub</h3>
 			<div class="field"><label>Персональний токен</label><input class="input mono-input" type="password" autocomplete="off" spellcheck="false" placeholder="github_pat_…" value="${esc(GH.auth.token)}" ${bind(GH.auth, "token", { store: false })}>
-				<div class="hint">Зберігається лише в localStorage цього браузера — у base.json, експорт і репозиторій не потрапляє. Створіть <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">fine-grained токен</a> лише для потрібного репозиторію з правом <span class="tag">Contents: Read and write</span> (і <span class="tag">Pages: Read and write</span>, щоб увімкнути Pages звідси). Будь-який скрипт на цій сторінці бачить токен, тож не додавайте в адмінку чужий код і не лишайте токен на чужому комп'ютері.</div></div>
-			${gin("Репозиторій", "repo", "власник/назва", "Наприклад, <span class=\"tag\">my-name/my-shop</span>. Приватний теж підходить.")}
+				<div class="hint">Зберігається лише в localStorage цього браузера — у base.json, експорт і репозиторій не потрапляє. Створіть <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">fine-grained токен</a> лише для потрібних репозиторіїв (якщо дані й сайт у різних — додайте обидва в «Repository access» одного токена) з правом <span class="tag">Contents: Read and write</span> (і <span class="tag">Pages: Read and write</span>, щоб увімкнути Pages звідси). Будь-який скрипт на цій сторінці бачить токен, тож не додавайте в адмінку чужий код і не лишайте токен на чужому комп'ютері.</div></div>
+			${gin("Репозиторій даних адмінки", "repo", "власник/назва", "Де лежать base.json, components.json і media/. Наприклад, <span class=\"tag\">my-name/my-admin</span>. Приватний теж підходить.")}
+			${gin("Репозиторій сайту", "siteRepo", GH.repo || "власник/назва", "Куди публікується готовий сайт (наприклад, для GitHub Pages). Порожньо — той самий, що й репозиторій даних. Токен має мати доступ до обох репозиторіїв.")}
 			<div class="hint" style="margin:-6px 0 14px">Репозиторій, гілки, теки й опції нижче зберігаються в <span class="tag">base.json</span> (розділ <span class="tag">admin.github</span>) під час «Зберегти», тож на іншому комп'ютері чи в іншому браузері достатньо ввести лише токен. На сайт і в експорт вони не потрапляють.</div>
 			<h3 style="margin-top:20px">Дані адмінки</h3>
 			<div class="two-col">${gin("Гілка", "branch", "main")}${gin("Тека в репозиторії", "dir", "корінь")}</div>
 			<div class="hint" style="margin-top:-6px">Де лежать base.json, components.json і media/ — для сховища «GitHub».</div>
 			<h3 style="margin-top:20px">Публікація сайту</h3>
 			<div class="two-col">${gin("Гілка сайту", "siteBranch", "gh-pages")}${gin("Тека сайту", "siteDir", "корінь", "Для GitHub Pages: корінь або <span class=\"tag\">docs</span>.")}</div>
-			<div class="hint" style="margin:-6px 0 14px">Якщо гілки ще немає, вона створюється порожньою (без історії проєкту) і містить лише сайт.</div>
+			<div class="hint" style="margin:-6px 0 14px">Якщо гілки ще немає в репозиторії сайту, вона створюється порожньою (без історії проєкту) і містить лише сайт.</div>
 			${gsw("Видаляти файли, яких немає в експорті", "mirror", "Щоб на сайті не лишалося видалених сторінок. Зачіпає лише теку сайту; README.md, CNAME, LICENSE, .github/ і файли адмінки не чіпаються. Перед видаленням адмінка покаже список.")}
 			${gsw("Додавати .nojekyll", "nojekyll", "Вимикає обробку Jekyll на GitHub Pages: сайт віддається як є.")}
 			${gin("Повідомлення коміту", "message", "Публікація сайту з адмінки · дата")}
@@ -6612,26 +6632,31 @@ function viewStorage() {
 async function ghCheck() {
 	const out = document.getElementById("gh-check");
 	out.textContent = "Перевіряю…";
+	const lines = [];
+	const repoLine = async (label, repo) => {
+		const r = await GH.api("/{repo}", { repo });
+		lines.push(`✓ ${label}: ${r.full_name} (${r.private ? "приватний" : "публічний"}) — ${r.permissions?.push ? "є право запису" : "<b>немає права запису</b>"}, основна гілка ${r.default_branch}.`);
+	};
 	try {
-		const r = await GH.api("/{repo}");
-		const lines = [`✓ ${r.full_name} (${r.private ? "приватний" : "публічний"}) — ${r.permissions?.push ? "є право запису" : "<b>немає права запису</b>"}, основна гілка ${r.default_branch}.`];
-		for (const [label, br, dir] of [["Дані", GH.branch, GH.dir], ["Сайт", GH.siteBranch, GH.siteDir]]) {
-			const h = await GH.head(br);
-			if (!h || h.empty) { lines.push(`${label}: гілки «${br}» ще немає — створиться під час першого запису.`); continue; }
-			if (label === "Дані") {
-				const has = await Promise.all(Object.values(FILES).map(async (n) => [n, !!(await GH.read(br, joinPath(dir, n)))]));
-				lines.push(`Дані: гілка «${br}» є; ${has.map(([n, ok]) => `${n} ${ok ? "✓" : "— немає"}`).join(", ")}.`);
-			} else lines.push(`Сайт: гілка «${br}» є.`);
+		await repoLine(GH.sameRepo ? "Репозиторій" : "Дані", GH.repo);
+		const h = await GH.head(GH.branch, GH.repo);
+		if (!h || h.empty) lines.push(`Дані: гілки «${GH.branch}» ще немає — створиться під час першого запису.`);
+		else {
+			const has = await Promise.all(Object.values(FILES).map(async (n) => [n, !!(await GH.read(GH.branch, joinPath(GH.dir, n), GH.repo))]));
+			lines.push(`Дані: гілка «${GH.branch}» є; ${has.map(([n, ok]) => `${n} ${ok ? "✓" : "— немає"}`).join(", ")}.`);
 		}
+		if (!GH.sameRepo) await repoLine("Сайт", GH.siteRepo);
+		const sh = await GH.head(GH.siteBranch, GH.siteRepo);
+		lines.push(!sh || sh.empty ? `Сайт: гілки «${GH.siteBranch}» ще немає — створиться під час першої публікації.` : `Сайт: гілка «${GH.siteBranch}» є.`);
 		try {
-			const pg = await GH.api("/{repo}/pages");
+			const pg = await GH.api("/{repo}/pages", { repo: GH.siteRepo });
 			lines.push(`GitHub Pages: <a href="${esc(pg.html_url)}" target="_blank" rel="noopener">${esc(pg.html_url)}</a> (з ${esc(pg.source?.branch || "?")} ${esc(pg.source?.path || "/")}).`);
 		} catch (e) {
 			lines.push(e.status === 404 ? "GitHub Pages не увімкнено." : `GitHub Pages: ${esc(e.message)}`);
 		}
 		out.innerHTML = lines.join("<br>");
 	} catch (e) {
-		out.textContent = "✗ " + e.message;
+		out.innerHTML = [...lines, "✗ " + esc(e.message)].join("<br>");
 	}
 }
 async function ghEnablePages() {
@@ -6641,11 +6666,11 @@ async function ghEnablePages() {
 	try {
 		let r;
 		try {
-			r = await GH.api("/{repo}/pages", { method: "POST", body });
+			r = await GH.api("/{repo}/pages", { repo: GH.siteRepo, method: "POST", body });
 		} catch (e) {
 			if (e.status !== 409) throw e;
-			await GH.api("/{repo}/pages", { method: "PUT", body }); // уже увімкнено — оновити джерело
-			r = await GH.api("/{repo}/pages");
+			await GH.api("/{repo}/pages", { repo: GH.siteRepo, method: "PUT", body }); // уже увімкнено — оновити джерело
+			r = await GH.api("/{repo}/pages", { repo: GH.siteRepo });
 		}
 		toast(`GitHub Pages: ${r.html_url || "увімкнено"} (з ${GH.siteBranch} ${path})`);
 	} catch (e) {
