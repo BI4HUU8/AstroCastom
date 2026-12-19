@@ -4458,9 +4458,10 @@
  "admin": {
   "github": {
    "repo": "BI4HUU8/AstroCastom",
+   "branch": "main",
+   "dir": "",
    "siteRepo": "BI4HUU8/shop",
-   "siteBranch": "shop",
-   "branch": "main"
+   "siteBranch": "main"
   }
  }
 }
